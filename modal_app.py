@@ -1,0 +1,301 @@
+"""
+Run the "Put on any clothe V3" ComfyUI workflow on Modal as an API.
+
+Files next to this one: workflow.json (your API-format workflow)
+
+One-time:
+    pip install modal
+    modal setup
+    modal secret create huggingface HF_TOKEN=hf_xxx      # accept FLUX.1-Fill-dev licence on HF first
+    modal run modal_app.py::download_models              # ~20 GB into a Volume, CPU only, runs once
+
+Deploy / test:
+    modal serve modal_app.py     # dev: live URL, stops when you Ctrl+C
+    modal deploy modal_app.py    # permanent URL
+"""
+
+import asyncio
+import io
+import json
+import os
+import subprocess
+import time
+import uuid
+from copy import deepcopy
+from pathlib import Path
+
+import modal
+
+APP_NAME = "tryon-comfy"
+GPU = ["L4", "A10G", "L40S", "A100"]                    
+COMFY_DIR = "/root/comfy/ComfyUI"
+MODELS_DIR = "/models"         # Volume mount
+COMFY_PORT = 8188
+
+app = modal.App(APP_NAME)
+models_vol = modal.Volume.from_name("tryon-comfy-models", create_if_missing=True)
+hf_secret = modal.Secret.from_name("huggingface")
+
+# (url, ComfyUI models subfolder, filename the workflow expects)
+MODELS = [
+    ("https://huggingface.co/mp3pintyo/FLUX.1/resolve/main/flux1-fill-dev.safetensors", "unet", "flux1-fill-dev.safetensors"),
+    ("https://huggingface.co/zer0int/CLIP-GmP-ViT-L-14/resolve/main/ViT-L-14-GmP-ft.safetensors", "clip", "CLIP-GmP-ViT-L-14.safetensors"),
+    ("https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/t5xxl_fp16.safetensors", "clip", "t5xxl_fp16.safetensors"),
+    ("https://huggingface.co/Comfy-Org/z_image_turbo/resolve/main/split_files/vae/ae.safetensors", "vae", "ae.safetensors"),
+    ("https://huggingface.co/camenduru/FLUX.1-dev/resolve/fc63f3204a12362f98c04bc4c981a06eb9123eee/FLUX.1-Turbo-Alpha.safetensors", "loras", "FLUX.1-Turbo-Alpha.safetensors"),
+    ("https://huggingface.co/ali-vilab/ACE_Plus/resolve/main/ace_plus_fft.safetensors", "loras", "ace_plus_fft.safetensors"),
+]
+
+# Custom node repos, cloned into ComfyUI/custom_nodes at image build.
+# ComfyUI_Patches_ll provides FluxForwardOverrider / ApplyTeaCachePatch (nodes 134/135).
+CUSTOM_NODE_REPOS = [
+    "https://github.com/kijai/ComfyUI-KJNodes",
+    "https://github.com/rgthree/rgthree-comfy",
+    "https://github.com/lldacing/ComfyUI_Patches_ll",
+    "https://github.com/city96/ComfyUI-GGUF",
+    "https://github.com/shiimizu/ComfyUI_smZNodes",
+    "https://github.com/rcsaquino/comfyui-custom-nodes",
+]
+
+CLONE_NODES_CMD = " && ".join(
+    f"cd {COMFY_DIR}/custom_nodes && git clone --depth 1 {repo} && "
+    f"(test -f {repo.rstrip('/').split('/')[-1]}/requirements.txt && "
+    f"pip install -r {repo.rstrip('/').split('/')[-1]}/requirements.txt || true)"
+    for repo in CUSTOM_NODE_REPOS
+)
+
+image = (
+    modal.Image.debian_slim(python_version="3.11")
+    .apt_install("git")
+    .pip_install("comfy-cli", "fastapi[standard]", "httpx", "pillow", "huggingface_hub[hf_transfer]", "python-multipart", "transformers")
+    .run_commands("comfy --skip-prompt install --fast-deps --nvidia")
+    .run_commands(CLONE_NODES_CMD)
+    .env({"HF_HUB_ENABLE_HF_TRANSFER": "1"})
+    .env({"CLOTHES_SEG_MODEL": f"{MODELS_DIR}/segformer_b2_clothes"})
+    .add_local_file(Path(__file__).parent / "clothes_mask_node.py", f"{COMFY_DIR}/custom_nodes/tryon_clothes_mask/__init__.py")
+    .add_local_file(Path(__file__).parent / "workflow.json", "/root/workflow.json")
+)
+
+
+# ---------- one-time model download (CPU container, cheap) ----------
+
+@app.function(image=image, volumes={MODELS_DIR: models_vol}, secrets=[hf_secret], timeout=3600)
+def download_models():
+    import httpx
+
+    for url, sub, target in MODELS:
+        dest = Path(MODELS_DIR) / sub / target
+        if dest.exists():
+            print(f"skip  {target} (already in volume)")
+            continue
+        if not url:
+            print(f"SKIP  {target}: no url set")
+            continue
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        headers = {}
+        if "huggingface.co" in url and os.environ.get("HF_TOKEN"):
+            headers["Authorization"] = f"Bearer {os.environ['HF_TOKEN']}"
+        if "civitai.com" in url and os.environ.get("CIVITAI_TOKEN"):
+            url += ("&" if "?" in url else "?") + f"token={os.environ['CIVITAI_TOKEN']}"
+        print(f"get   {target}  <-  {url}")
+        tmp = dest.with_suffix(dest.suffix + ".part")
+        with httpx.stream("GET", url, headers=headers, follow_redirects=True, timeout=None) as r:
+            if r.status_code != 200:
+                raise RuntimeError(f"{target}: HTTP {r.status_code} from {url}")
+            done = 0
+            with open(tmp, "wb") as f:
+                for chunk in r.iter_bytes(1 << 20):
+                    f.write(chunk)
+                    done += len(chunk)
+                    if done % (500 << 20) < (1 << 20):
+                        print(f"      {target}: {done / (1 << 30):.1f} GB")
+        tmp.rename(dest)
+        models_vol.commit()
+        print(f"ok    {target}")
+
+    seg_dir = Path(MODELS_DIR) / "segformer_b2_clothes"
+    if not (seg_dir / "config.json").exists():
+        from huggingface_hub import snapshot_download
+        print("get   segformer_b2_clothes (auto-mask model)")
+        snapshot_download("mattmdjaga/segformer_b2_clothes", local_dir=str(seg_dir),
+                          allow_patterns=["*.json", "*.safetensors"])
+        models_vol.commit()
+        print("ok    segformer_b2_clothes")
+    print("done")
+
+
+# ---------- workflow preparation ----------
+
+NODE_PERSON, NODE_GARMENT, NODE_PROMPT, NODE_SAMPLER, NODE_SAVE, NODE_SEG = "78", "77", "70", "74", "94", "200"
+
+
+def load_workflow() -> dict:
+    wf = json.loads(Path("/root/workflow.json").read_text())
+    # Drop TeaCache nodes unless their pack is installed; wire LoRA loader straight into DifferentialDiffusion
+    if "135" in wf and not any("Patches_ll" in r for r in CUSTOM_NODE_REPOS):
+        wf["75"]["inputs"]["model"] = ["88", 0]
+        wf.pop("134", None)
+        wf.pop("135", None)
+    # Auto clothing mask: person image -> segformer -> Grow Mask With Blur (node 80)
+    wf[NODE_SEG] = {
+        "inputs": {"image": [NODE_PERSON, 0], "categories": "Upper-clothes,Dress"},
+        "class_type": "SegformerClothesMask",
+        "_meta": {"title": "Clothes Mask (Segformer)"},
+    }
+    wf["80"]["inputs"]["mask"] = [NODE_SEG, 0]
+    # UI-only previews
+    for nid in ("83", "92", "93"):
+        wf.pop(nid, None)
+    return wf
+
+
+# ---------- Interactive ComfyUI GUI (for painting masks / editing the graph) ----------
+#   modal serve modal_app.py  ->  open the ComfyServerUI URL in your browser
+
+def _link_models():
+    for _, sub, target in MODELS:
+        link = Path(COMFY_DIR) / "models" / sub / target
+        link.parent.mkdir(parents=True, exist_ok=True)
+        if not link.exists():
+            link.symlink_to(Path(MODELS_DIR) / sub / target)
+
+
+@app.function(
+    image=image,
+    gpu=GPU,
+    memory=32768,
+    volumes={MODELS_DIR: models_vol},
+    scaledown_window=300,     # GUI stays up 5 min after your last click
+    timeout=3600,
+    max_containers=1,
+)
+@modal.concurrent(max_inputs=10)
+@modal.web_server(COMFY_PORT, startup_timeout=180)
+def ui():
+    _link_models()
+    # drop the workflow into the UI's default folder so it appears under Workflows
+    wf_dir = Path(COMFY_DIR) / "user" / "default" / "workflows"
+    wf_dir.mkdir(parents=True, exist_ok=True)
+    (wf_dir / "tryon.json").write_text(Path("/root/workflow.json").read_text())
+    subprocess.Popen(
+        f"comfy launch -- --listen 0.0.0.0 --port {COMFY_PORT} --disable-auto-launch",
+        shell=True,
+    )
+
+
+# ---------- GPU container: headless ComfyUI + FastAPI ----------
+
+@app.cls(
+    image=image,
+    gpu=GPU,
+    memory=32768,
+    volumes={MODELS_DIR: models_vol},
+    scaledown_window=60,      # shut down 60 s after the last request -> minimal idle spend
+    timeout=900,
+)
+@modal.concurrent(max_inputs=4)
+class ComfyServer:
+    @modal.enter()
+    def start(self):
+        _link_models()
+
+        subprocess.Popen(
+            f"comfy launch -- --listen 127.0.0.1 --port {COMFY_PORT} --disable-auto-launch",
+            shell=True,
+        )
+        import httpx
+        for _ in range(120):
+            try:
+                if httpx.get(f"http://127.0.0.1:{COMFY_PORT}/system_stats", timeout=2).status_code == 200:
+                    return
+            except httpx.HTTPError:
+                pass
+            time.sleep(1)
+        raise RuntimeError("ComfyUI did not start")
+
+    @modal.asgi_app()
+    def api(self):
+        import httpx
+        from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+        from fastapi.responses import Response
+        from PIL import Image
+
+        base = f"http://127.0.0.1:{COMFY_PORT}"
+        workflow = load_workflow()
+        web = FastAPI(title="Virtual try-on (Modal)")
+
+        def merge_mask_into_alpha(person_bytes: bytes, mask_bytes: bytes) -> bytes:
+            person = Image.open(io.BytesIO(person_bytes)).convert("RGB")
+            mask = Image.open(io.BytesIO(mask_bytes)).convert("L").resize(person.size)
+            person.putalpha(Image.eval(mask, lambda v: 255 - v))  # white in mask -> transparent -> repainted
+            buf = io.BytesIO()
+            person.save(buf, format="PNG")
+            return buf.getvalue()
+
+        async def upload(client, data: bytes, name: str) -> str:
+            r = await client.post(f"{base}/upload/image", files={"image": (name, data, "image/png")}, data={"overwrite": "true"})
+            r.raise_for_status()
+            return r.json()["name"]
+
+        @web.get("/health")
+        async def health():
+            async with httpx.AsyncClient(timeout=10) as client:
+                info = (await client.get(f"{base}/object_info")).json()
+            missing = sorted({n["class_type"] for n in workflow.values()} - set(info))
+            return {"ok": not missing, "missing_nodes": missing}
+
+        @web.post("/tryon")
+        async def tryon(
+            person: UploadFile = File(...),
+            mask: UploadFile | None = File(None, description="Optional manual B/W mask; omitted = auto-segment"),
+            garment: UploadFile = File(...),
+            prompt: str = Form("retain the clothe features. A person wearing the garment."),
+            seed: int | None = Form(None),
+            steps: int = Form(12),
+            categories: str = Form("Upper-clothes,Dress"),
+        ):
+            job = uuid.uuid4().hex[:8]
+            person_bytes = await person.read()
+            person_png = merge_mask_into_alpha(person_bytes, await mask.read()) if mask else person_bytes
+            garment_bytes = await garment.read()
+
+            async with httpx.AsyncClient(timeout=60) as client:
+                wf = deepcopy(workflow)
+                wf[NODE_PERSON]["inputs"]["image"] = await upload(client, person_png, f"{job}_person.png")
+                wf[NODE_GARMENT]["inputs"]["image"] = await upload(client, garment_bytes, f"{job}_garment.png")
+                wf[NODE_PROMPT]["inputs"]["text"] = prompt
+                wf[NODE_SAMPLER]["inputs"]["seed"] = seed if seed is not None else int.from_bytes(os.urandom(6), "big")
+                wf[NODE_SAMPLER]["inputs"]["steps"] = steps
+                if mask:   # manual mask supplied -> use alpha from the uploaded image instead of segformer
+                    wf["80"]["inputs"]["mask"] = [NODE_PERSON, 1]
+                    wf.pop(NODE_SEG, None)
+                else:
+                    wf[NODE_SEG]["inputs"]["categories"] = categories
+                wf[NODE_SAVE]["inputs"]["filename_prefix"] = f"tryon_{job}"
+
+                r = await client.post(f"{base}/prompt", json={"prompt": wf, "client_id": job})
+                if r.status_code != 200:
+                    raise HTTPException(400, f"ComfyUI rejected workflow: {r.text}")
+                prompt_id = r.json()["prompt_id"]
+
+                for _ in range(600):
+                    hist = (await client.get(f"{base}/history/{prompt_id}")).json()
+                    if prompt_id in hist:
+                        entry = hist[prompt_id]
+                        if entry.get("status", {}).get("status_str") == "error":
+                            raise HTTPException(500, f"Workflow failed: {entry['status']}")
+                        break
+                    await asyncio.sleep(1)
+                else:
+                    raise HTTPException(504, "Timed out")
+
+                images = entry["outputs"].get(NODE_SAVE, {}).get("images", [])
+                if not images:
+                    raise HTTPException(500, "No output image produced")
+                info = images[0]
+                out = await client.get(f"{base}/view", params={"filename": info["filename"], "subfolder": info.get("subfolder", ""), "type": info["type"]})
+                out.raise_for_status()
+
+            return Response(content=out.content, media_type="image/png", headers={"X-Prompt-Id": prompt_id})
+
+        return web
