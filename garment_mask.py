@@ -177,7 +177,7 @@ REMOVE_LABELS = {"top": (4, 7, 17), "long_top": (4, 7, 17), "dress": (4, 5, 6, 7
                  "bottom": (5, 6), "wide_bottom": (5, 6)}
 
 
-def build_mask(person_rgb, garment_bgra, target="top", seg=None, grow_frac=0.06, blur=12):
+def build_mask(person_rgb, garment_bgra, target="top", seg=None, grow_frac=0.06, blur=12, fill_below_hem=True):
     """
     person_rgb : HxWx3 uint8 RGB
     garment_bgra: product photo (BGR or BGRA)
@@ -202,9 +202,13 @@ def build_mask(person_rgb, garment_bgra, target="top", seg=None, grow_frac=0.06,
         hem_y = int(ys.max()) if len(ys) else H
         if seg is not None:
             old = np.isin(seg, REMOVE_LABELS[target]).astype(np.uint8)
-            # old garment above the new hem (+ small margin) joins the mask so nothing shows through
-            above = np.zeros((H, W), np.uint8); above[: min(H, hem_y + int(0.03 * H)), :] = 1
-            m = np.maximum(m, old & above)
+            if fill_below_hem:
+                # the whole old garment is repainted: above the new hem it becomes the new garment,
+                # below it the model continues whatever is around it (trousers, skin) per the prompt
+                m = np.maximum(m, old)
+            else:
+                above = np.zeros((H, W), np.uint8); above[: min(H, hem_y + int(0.03 * H)), :] = 1
+                m = np.maximum(m, old & above)
         prot = protected_regions(k, seg, H, W)
     m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((11, 11), np.uint8)).astype(np.float32)
     m[prot == 1] = 0

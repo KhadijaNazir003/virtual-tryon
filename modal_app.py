@@ -260,6 +260,7 @@ class ComfyServer:
             target: str = Form("top", description="top | long_top | dress | bottom | wide_bottom"),
             guidance: float = Form(40.0),
             turbo: bool = Form(False, description="enable the FLUX.1-Turbo LoRA (faster, weaker reference fidelity)"),
+            fill_below_hem: bool = Form(True, description="repaint old garment below the new hem as the surrounding clothing"),
         ):
             job = uuid.uuid4().hex[:8]
             person_bytes = await person.read()
@@ -270,6 +271,8 @@ class ComfyServer:
                 wf = deepcopy(workflow)
                 wf[NODE_PERSON]["inputs"]["image"] = await upload(client, person_png, f"{job}_person.png")
                 wf[NODE_GARMENT]["inputs"]["image"] = await upload(client, garment_bytes, f"{job}_garment.png")
+                if fill_below_hem and not mask:
+                    prompt = prompt.rstrip() + " Below the garment's hem, the trousers already being worn continue naturally; bare forearms below the sleeves."
                 wf[NODE_PROMPT]["inputs"]["text"] = prompt
                 # Deterministic by default: same person + garment + prompt -> same seed -> same image.
                 if seed is None:
@@ -286,6 +289,7 @@ class ComfyServer:
                     wf.pop(NODE_SEG, None)
                 else:
                     wf[NODE_SEG]["inputs"]["target"] = target
+                    wf[NODE_SEG]["inputs"]["fill_below_hem"] = bool(fill_below_hem)
                 wf[NODE_SAVE]["inputs"]["filename_prefix"] = f"tryon_{job}"
 
                 r = await client.post(f"{base}/prompt", json={"prompt": wf, "client_id": job})
@@ -387,11 +391,12 @@ class ComfyServer:
             target: str = Form("top"),
             guidance: float = Form(40.0),
             turbo: bool = Form(False),
+            fill_below_hem: bool = Form(True),
             max_wait: int = Form(600),
         ):
             """Convenience: submit and wait (for curl). Prefer /tryon + /result for apps."""
             sub = await tryon(person=person, mask=mask, garment=garment, prompt=prompt, seed=seed, steps=steps,
-                              target=target, guidance=guidance, turbo=turbo)
+                              target=target, guidance=guidance, turbo=turbo, fill_below_hem=fill_below_hem)
             pid = json.loads(sub.body)["job_id"]
             for _ in range(max_wait):
                 state, payload = await _fetch_result(pid)
