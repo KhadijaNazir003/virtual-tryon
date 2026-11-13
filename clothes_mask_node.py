@@ -1,74 +1,82 @@
 """
-ComfyUI custom node: SegformerClothesMask
-Input:  IMAGE (person photo), categories (comma-separated)
-Output: MASK (1 = clothing region to replace)
+ComfyUI custom node: Try-On Mask (garment shape)
 
-Uses mattmdjaga/segformer_b2_clothes (ATR labels).
-Model path comes from the CLOTHES_SEG_MODEL env var, else downloaded from HF.
+Inputs : person IMAGE, garment IMAGE, target
+Outputs: MASK (1 = repaint), debug IMAGE (red = repaint, blue = protected)
+
+The mask is the GARMENT'S OWN SILHOUETTE warped onto the person's pose
+(so a hip-length kurta gets a hip-length mask even over a long dress),
+plus the old garment above the new hem, minus face / hands / shoes.
+Logic lives in garment_mask.py next to this file.
 """
-
 import os
+import sys
+import numpy as np
 import torch
 import torch.nn.functional as F
 
-LABELS = {
-    "Background": 0, "Hat": 1, "Hair": 2, "Sunglasses": 3, "Upper-clothes": 4,
-    "Skirt": 5, "Pants": 6, "Dress": 7, "Belt": 8, "Left-shoe": 9, "Right-shoe": 10,
-    "Face": 11, "Left-leg": 12, "Right-leg": 13, "Left-arm": 14, "Right-arm": 15,
-    "Bag": 16, "Scarf": 17,
-}
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import garment_mask as gm  # noqa: E402
 
-_model = None
-_processor = None
+_seg_model = _seg_proc = None
 
 
-def _load():
-    global _model, _processor
-    if _model is None:
+def _load_seg():
+    global _seg_model, _seg_proc
+    if _seg_model is None:
         from transformers import AutoModelForSemanticSegmentation, SegformerImageProcessor
         src = os.environ.get("CLOTHES_SEG_MODEL", "")
         if not (src and os.path.isfile(os.path.join(src, "config.json"))):
-            print(f"[tryon] local segformer not found at {src!r}; downloading from HF hub")
             src = "mattmdjaga/segformer_b2_clothes"
-        _processor = SegformerImageProcessor.from_pretrained(src)
-        _model = AutoModelForSemanticSegmentation.from_pretrained(src).eval()
+        _seg_proc = SegformerImageProcessor.from_pretrained(src)
+        _seg_model = AutoModelForSemanticSegmentation.from_pretrained(src).eval()
         if torch.cuda.is_available():
-            _model = _model.cuda()
-    return _model, _processor
+            _seg_model = _seg_model.cuda()
+    return _seg_model, _seg_proc
 
 
-class SegformerClothesMask:
+def _segment(rgb):
+    model, proc = _load_seg()
+    H, W = rgb.shape[:2]
+    inputs = {k: v.to(model.device) for k, v in proc(images=rgb, return_tensors="pt").items()}
+    with torch.no_grad():
+        logits = model(**inputs).logits
+    return F.interpolate(logits, size=(H, W), mode="bilinear", align_corners=False).argmax(1)[0].cpu().numpy()
+
+
+class TryOnMask:
     @classmethod
     def INPUT_TYPES(cls):
         return {
             "required": {
                 "image": ("IMAGE",),
-                "categories": ("STRING", {"default": "Upper-clothes,Dress", "multiline": False}),
-            }
+                "garment": ("IMAGE",),
+                "target": (list(gm.REMOVE_LABELS.keys()), {"default": "top"}),
+            },
+            "optional": {
+                "grow_percent": ("INT", {"default": 6, "min": 0, "max": 40}),
+                "blur": ("INT", {"default": 12, "min": 0, "max": 60}),
+                "use_segmentation": ("BOOLEAN", {"default": True}),
+            },
         }
 
-    RETURN_TYPES = ("MASK",)
+    RETURN_TYPES = ("MASK", "IMAGE")
+    RETURN_NAMES = ("mask", "debug")
     FUNCTION = "run"
     CATEGORY = "tryon"
 
-    def run(self, image, categories):
-        model, processor = _load()
-        wanted = [LABELS[c.strip()] for c in categories.split(",") if c.strip() in LABELS]
-        masks = []
-        for img in image:  # img: H,W,C float 0-1
-            pil = torch.clamp(img * 255, 0, 255).byte().cpu().numpy()
-            inputs = processor(images=pil, return_tensors="pt")
-            inputs = {k: v.to(model.device) for k, v in inputs.items()}
-            with torch.no_grad():
-                logits = model(**inputs).logits
-            logits = F.interpolate(logits, size=img.shape[:2], mode="bilinear", align_corners=False)
-            seg = logits.argmax(dim=1)[0].cpu()
-            m = torch.zeros_like(seg, dtype=torch.float32)
-            for idx in wanted:
-                m[seg == idx] = 1.0
-            masks.append(m)
-        return (torch.stack(masks),)
+    def run(self, image, garment, target, grow_percent=6, blur=12, use_segmentation=True):
+        g = torch.clamp(garment[0] * 255, 0, 255).byte().cpu().numpy()      # RGB
+        g_bgr = g[:, :, ::-1].copy()
+        masks, debugs = [], []
+        for img in image:
+            rgb = torch.clamp(img * 255, 0, 255).byte().cpu().numpy()
+            seg = _segment(rgb) if use_segmentation else None
+            m, dbg = gm.build_mask(rgb, g_bgr, target, seg, grow_frac=grow_percent / 100.0, blur=blur)
+            masks.append(torch.from_numpy(m))
+            debugs.append(torch.from_numpy(dbg.astype(np.float32) / 255.0))
+        return torch.stack(masks), torch.stack(debugs)
 
 
-NODE_CLASS_MAPPINGS = {"SegformerClothesMask": SegformerClothesMask}
-NODE_DISPLAY_NAME_MAPPINGS = {"SegformerClothesMask": "Clothes Mask (Segformer)"}
+NODE_CLASS_MAPPINGS = {"TryOnMask": TryOnMask, "SegformerClothesMask": TryOnMask}
+NODE_DISPLAY_NAME_MAPPINGS = {"TryOnMask": "Try-On Mask (garment shape)", "SegformerClothesMask": "Try-On Mask (garment shape)"}

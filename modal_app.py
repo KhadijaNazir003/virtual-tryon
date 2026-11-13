@@ -27,7 +27,7 @@ from pathlib import Path
 import modal
 
 APP_NAME = "tryon-comfy"
-GPU = ["L4", "A10G", "L40S", "A100"]                    
+GPU = ["L4", "A10G", "L40S", "A100", "H100"]                     # 24 GB, ~$0.80/hr. Use "L40S" if you hit OOM.
 COMFY_DIR = "/root/comfy/ComfyUI"
 MODELS_DIR = "/models"         # Volume mount
 COMFY_PORT = 8188
@@ -66,13 +66,15 @@ CLONE_NODES_CMD = " && ".join(
 
 image = (
     modal.Image.debian_slim(python_version="3.11")
-    .apt_install("git")
-    .pip_install("comfy-cli", "fastapi[standard]", "httpx", "pillow", "huggingface_hub[hf_transfer]", "python-multipart", "transformers")
+    .apt_install("git", "libgl1", "libegl1", "libgles2", "libglib2.0-0", "libsm6", "libxext6", "libxrender1", "libgomp1")
+    .pip_install("comfy-cli", "fastapi[standard]", "httpx", "pillow", "huggingface_hub[hf_transfer]", "python-multipart", "transformers", "mediapipe", "opencv-python-headless")
     .run_commands("comfy --skip-prompt install --fast-deps --nvidia")
     .run_commands(CLONE_NODES_CMD)
     .env({"HF_HUB_ENABLE_HF_TRANSFER": "1"})
     .env({"CLOTHES_SEG_MODEL": f"{MODELS_DIR}/segformer_b2_clothes"})
     .add_local_file(Path(__file__).parent / "clothes_mask_node.py", f"{COMFY_DIR}/custom_nodes/tryon_clothes_mask/__init__.py")
+    .add_local_file(Path(__file__).parent / "garment_mask.py", f"{COMFY_DIR}/custom_nodes/tryon_clothes_mask/garment_mask.py")
+    .add_local_file(Path(__file__).parent / "pose_landmarker.task", f"{COMFY_DIR}/custom_nodes/tryon_clothes_mask/pose_landmarker.task")
     .add_local_file(Path(__file__).parent / "workflow.json", "/root/workflow.json")
 )
 
@@ -138,11 +140,14 @@ def load_workflow() -> dict:
         wf.pop("135", None)
     # Auto clothing mask: person image -> segformer -> Grow Mask With Blur (node 80)
     wf[NODE_SEG] = {
-        "inputs": {"image": [NODE_PERSON, 0], "categories": "Upper-clothes,Dress"},
-        "class_type": "SegformerClothesMask",
-        "_meta": {"title": "Clothes Mask (Segformer)"},
+        "inputs": {"image": [NODE_PERSON, 0], "garment": [NODE_GARMENT, 0], "target": "top"},
+        "class_type": "TryOnMask",
+        "_meta": {"title": "Try-On Mask (auto)"},
     }
-    wf["80"]["inputs"]["mask"] = [NODE_SEG, 0]
+    # Our node already grows + feathers the mask, so bypass Grow Mask With Blur (node 80):
+    # feed the mask straight into Convert Mask to Image (node 85). Node 80 is left in place
+    # (unused) so a manual-mask request can re-point to it.
+    wf["85"]["inputs"]["mask"] = [NODE_SEG, 0]
     # UI-only previews
     for nid in ("83", "92", "93"):
         wf.pop(nid, None)
@@ -190,7 +195,7 @@ def ui():
     gpu=GPU,
     memory=32768,
     volumes={MODELS_DIR: models_vol},
-    scaledown_window=60,      # shut down 60 s after the last request -> minimal idle spend
+    scaledown_window=180,     # keep the container (and its job history) 3 min after the last request
     timeout=900,
 )
 @modal.concurrent(max_inputs=4)
@@ -217,7 +222,7 @@ class ComfyServer:
     def api(self):
         import httpx
         from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-        from fastapi.responses import Response
+        from fastapi.responses import Response, JSONResponse
         from PIL import Image
 
         base = f"http://127.0.0.1:{COMFY_PORT}"
@@ -251,8 +256,10 @@ class ComfyServer:
             garment: UploadFile = File(...),
             prompt: str = Form("retain the clothe features. A person wearing the garment."),
             seed: int | None = Form(None),
-            steps: int = Form(12),
-            categories: str = Form("Upper-clothes,Dress"),
+            steps: int = Form(20),
+            target: str = Form("top", description="top | long_top | dress | bottom | wide_bottom"),
+            guidance: float = Form(40.0),
+            turbo: bool = Form(False, description="enable the FLUX.1-Turbo LoRA (faster, weaker reference fidelity)"),
         ):
             job = uuid.uuid4().hex[:8]
             person_bytes = await person.read()
@@ -264,13 +271,21 @@ class ComfyServer:
                 wf[NODE_PERSON]["inputs"]["image"] = await upload(client, person_png, f"{job}_person.png")
                 wf[NODE_GARMENT]["inputs"]["image"] = await upload(client, garment_bytes, f"{job}_garment.png")
                 wf[NODE_PROMPT]["inputs"]["text"] = prompt
-                wf[NODE_SAMPLER]["inputs"]["seed"] = seed if seed is not None else int.from_bytes(os.urandom(6), "big")
+                # Deterministic by default: same person + garment + prompt -> same seed -> same image.
+                if seed is None:
+                    import hashlib
+                    h = hashlib.sha256(person_bytes + garment_bytes + prompt.encode()).digest()
+                    seed = int.from_bytes(h[:6], "big")
+                wf[NODE_SAMPLER]["inputs"]["seed"] = seed
                 wf[NODE_SAMPLER]["inputs"]["steps"] = steps
+                wf["71"]["inputs"]["guidance"] = guidance
+                wf["88"]["inputs"]["lora_1"]["on"] = bool(turbo)
                 if mask:   # manual mask supplied -> use alpha from the uploaded image instead of segformer
-                    wf["80"]["inputs"]["mask"] = [NODE_PERSON, 1]
+                    wf["80"]["inputs"]["mask"] = [NODE_PERSON, 1]   # painted alpha -> grow/blur -> concat
+                    wf["85"]["inputs"]["mask"] = ["80", 0]
                     wf.pop(NODE_SEG, None)
                 else:
-                    wf[NODE_SEG]["inputs"]["categories"] = categories
+                    wf[NODE_SEG]["inputs"]["target"] = target
                 wf[NODE_SAVE]["inputs"]["filename_prefix"] = f"tryon_{job}"
 
                 r = await client.post(f"{base}/prompt", json={"prompt": wf, "client_id": job})
@@ -278,24 +293,113 @@ class ComfyServer:
                     raise HTTPException(400, f"ComfyUI rejected workflow: {r.text}")
                 prompt_id = r.json()["prompt_id"]
 
-                for _ in range(600):
-                    hist = (await client.get(f"{base}/history/{prompt_id}")).json()
-                    if prompt_id in hist:
-                        entry = hist[prompt_id]
-                        if entry.get("status", {}).get("status_str") == "error":
-                            raise HTTPException(500, f"Workflow failed: {entry['status']}")
+            # Return immediately; the client polls /result/{prompt_id}.
+            return JSONResponse({"job_id": prompt_id, "seed": seed, "status": "queued",
+                                 "result_url": f"/result/{prompt_id}"})
+
+        async def _fetch_result(prompt_id: str):
+            """-> ('pending'|'running'|'done'|'error', payload)"""
+            async with httpx.AsyncClient(timeout=30) as client:
+                hist = (await client.get(f"{base}/history/{prompt_id}")).json()
+                if prompt_id not in hist:
+                    q = (await client.get(f"{base}/queue")).json()
+                    running = any(item[1] == prompt_id for item in q.get("queue_running", []))
+                    pending = any(item[1] == prompt_id for item in q.get("queue_pending", []))
+                    if running:
+                        return "running", None
+                    if pending:
+                        return "pending", None
+                    return "error", "unknown job id (expired or never submitted to this container)"
+                entry = hist[prompt_id]
+                if entry.get("status", {}).get("status_str") == "error":
+                    msgs = entry["status"].get("messages", [])
+                    err = next((m[1] for m in msgs if m[0] == "execution_error"), {})
+                    return "error", f"{err.get('node_type')}: {err.get('exception_message', 'workflow failed')}"
+                images = entry["outputs"].get(NODE_SAVE, {}).get("images", [])
+                if not images:
+                    return "error", "no output image produced"
+                info = images[0]
+                out = await client.get(f"{base}/view", params={"filename": info["filename"],
+                                                               "subfolder": info.get("subfolder", ""), "type": info["type"]})
+                out.raise_for_status()
+                return "done", out.content
+
+        @web.get("/status/{prompt_id}")
+        async def status(prompt_id: str):
+            state, payload = await _fetch_result(prompt_id)
+            return {"job_id": prompt_id, "status": state, "error": payload if state == "error" else None}
+
+        @web.get("/result/{prompt_id}")
+        async def result(prompt_id: str):
+            state, payload = await _fetch_result(prompt_id)
+            if state == "done":
+                return Response(content=payload, media_type="image/png", headers={"X-Prompt-Id": prompt_id})
+            if state == "error":
+                raise HTTPException(500, payload)
+            return JSONResponse({"job_id": prompt_id, "status": state}, status_code=202)
+
+        @web.post("/mask")
+        async def mask_preview(
+            person: UploadFile = File(...),
+            garment: UploadFile = File(...),
+            target: str = Form("top"),
+        ):
+            """Run only the mask node on the server and return the debug overlay (red = repaint, blue = protected)."""
+            job = uuid.uuid4().hex[:8]
+            async with httpx.AsyncClient(timeout=120) as client:
+                p = await upload(client, await person.read(), f"{job}_person.png")
+                g = await upload(client, await garment.read(), f"{job}_garment.png")
+                wf = {
+                    "1": {"inputs": {"image": p}, "class_type": "LoadImage"},
+                    "2": {"inputs": {"image": g}, "class_type": "LoadImage"},
+                    "3": {"inputs": {"image": ["1", 0], "garment": ["2", 0], "target": target}, "class_type": "TryOnMask"},
+                    "4": {"inputs": {"images": ["3", 1], "filename_prefix": f"maskdbg_{job}"}, "class_type": "SaveImage"},
+                }
+                r = await client.post(f"{base}/prompt", json={"prompt": wf, "client_id": job})
+                if r.status_code != 200:
+                    raise HTTPException(400, r.text)
+                pid = r.json()["prompt_id"]
+                for _ in range(120):
+                    hist = (await client.get(f"{base}/history/{pid}")).json()
+                    if pid in hist:
                         break
                     await asyncio.sleep(1)
                 else:
-                    raise HTTPException(504, "Timed out")
+                    raise HTTPException(504, "mask node timed out")
+                entry = hist[pid]
+                if entry.get("status", {}).get("status_str") == "error":
+                    msgs = entry["status"].get("messages", [])
+                    err = next((m[1] for m in msgs if m[0] == "execution_error"), {})
+                    raise HTTPException(500, f"{err.get('node_type')}: {err.get('exception_message')}")
+                info = entry["outputs"]["4"]["images"][0]
+                out = await client.get(f"{base}/view", params={"filename": info["filename"],
+                                                               "subfolder": info.get("subfolder", ""), "type": info["type"]})
+            return Response(content=out.content, media_type="image/png")
 
-                images = entry["outputs"].get(NODE_SAVE, {}).get("images", [])
-                if not images:
-                    raise HTTPException(500, "No output image produced")
-                info = images[0]
-                out = await client.get(f"{base}/view", params={"filename": info["filename"], "subfolder": info.get("subfolder", ""), "type": info["type"]})
-                out.raise_for_status()
-
-            return Response(content=out.content, media_type="image/png", headers={"X-Prompt-Id": prompt_id})
+        @web.post("/tryon/sync")
+        async def tryon_sync(
+            person: UploadFile = File(...),
+            garment: UploadFile = File(...),
+            mask: UploadFile | None = File(None),
+            prompt: str = Form("retain the clothe features. A person wearing the garment."),
+            seed: int | None = Form(None),
+            steps: int = Form(20),
+            target: str = Form("top"),
+            guidance: float = Form(40.0),
+            turbo: bool = Form(False),
+            max_wait: int = Form(600),
+        ):
+            """Convenience: submit and wait (for curl). Prefer /tryon + /result for apps."""
+            sub = await tryon(person=person, mask=mask, garment=garment, prompt=prompt, seed=seed, steps=steps,
+                              target=target, guidance=guidance, turbo=turbo)
+            pid = json.loads(sub.body)["job_id"]
+            for _ in range(max_wait):
+                state, payload = await _fetch_result(pid)
+                if state == "done":
+                    return Response(content=payload, media_type="image/png", headers={"X-Prompt-Id": pid})
+                if state == "error":
+                    raise HTTPException(500, payload)
+                await asyncio.sleep(1)
+            raise HTTPException(504, f"still {state} after {max_wait}s; poll /result/{pid}")
 
         return web
