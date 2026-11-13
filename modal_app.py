@@ -27,7 +27,7 @@ from pathlib import Path
 import modal
 
 APP_NAME = "tryon-comfy"
-GPU = ["L4", "A10G", "L40S", "A100", "H100"]                     # 24 GB, ~$0.80/hr. Use "L40S" if you hit OOM.
+GPU = ["L4", "A10G", "L40S", "A100", "H100"]   # first available wins; all >= 24 GB
 COMFY_DIR = "/root/comfy/ComfyUI"
 MODELS_DIR = "/models"         # Volume mount
 COMFY_PORT = 8188
@@ -379,6 +379,80 @@ class ComfyServer:
                 out = await client.get(f"{base}/view", params={"filename": info["filename"],
                                                                "subfolder": info.get("subfolder", ""), "type": info["type"]})
             return Response(content=out.content, media_type="image/png")
+
+        async def _run_pass(client, wf, job):
+            r = await client.post(f"{base}/prompt", json={"prompt": wf, "client_id": job})
+            if r.status_code != 200:
+                raise HTTPException(400, f"ComfyUI rejected workflow: {r.text}")
+            pid = r.json()["prompt_id"]
+            for _ in range(900):
+                state, payload = await _fetch_result(pid)
+                if state == "done":
+                    return payload
+                if state == "error":
+                    raise HTTPException(500, payload)
+                await asyncio.sleep(1)
+            raise HTTPException(504, "pass timed out")
+
+        @web.post("/tryon/twopass")
+        async def tryon_twopass(
+            person: UploadFile = File(...),
+            garment: UploadFile = File(...),
+            prompt: str = Form(...),
+            seed: int | None = Form(None),
+            steps: int = Form(20),
+            target: str = Form("top"),
+            guidance: float = Form(40.0),
+            lower_prompt: str = Form("the trousers already being worn continue naturally below the hem; bare forearms below the sleeves; plain fabric, no new garment"),
+        ):
+            """Shorter garment over a longer one, deterministically:
+            pass 1 = new garment, mask stops at its own hem;
+            pass 2 = repaint only the old garment below that hem as the existing lower clothing."""
+            job = uuid.uuid4().hex[:8]
+            person_bytes = await person.read(); garment_bytes = await garment.read()
+            if seed is None:
+                import hashlib
+                seed = int.from_bytes(hashlib.sha256(person_bytes + garment_bytes + prompt.encode()).digest()[:6], "big")
+            async with httpx.AsyncClient(timeout=120) as client:
+                p_name = await upload(client, person_bytes, f"{job}_person.png")
+                g_name = await upload(client, garment_bytes, f"{job}_garment.png")
+
+                # ---- pass 1: garment only, no fill below hem
+                wf = deepcopy(workflow)
+                wf[NODE_PERSON]["inputs"]["image"] = p_name
+                wf[NODE_GARMENT]["inputs"]["image"] = g_name
+                wf[NODE_PROMPT]["inputs"]["text"] = prompt
+                wf[NODE_SAMPLER]["inputs"]["seed"] = seed
+                wf[NODE_SAMPLER]["inputs"]["steps"] = steps
+                wf["71"]["inputs"]["guidance"] = guidance
+                wf["88"]["inputs"]["lora_1"]["on"] = False
+                wf[NODE_SEG]["inputs"]["target"] = target
+                wf[NODE_SEG]["inputs"]["fill_below_hem"] = False
+                wf[NODE_SEG]["inputs"]["mode"] = "garment"
+                wf[NODE_SAVE]["inputs"]["filename_prefix"] = f"tryon_{job}_p1"
+                img1 = await _run_pass(client, wf, job + "a")
+
+                # ---- pass 2: lower body, mask = old garment below the new hem, computed on the ORIGINAL photo
+                # (the pass-1 image no longer has the old garment labels where the new one is, but below the hem
+                #  the old garment is untouched, so segmentation on the original is what we want)
+                p1_name = await upload(client, img1, f"{job}_pass1.png")
+                wf2 = deepcopy(workflow)
+                wf2[NODE_PERSON]["inputs"]["image"] = p1_name            # pixels to repaint from
+                wf2[NODE_GARMENT]["inputs"]["image"] = g_name            # reference still the garment (for hem position)
+                # mask node reads the ORIGINAL person for segmentation/pose:
+                wf2["201"] = {"inputs": {"image": p_name}, "class_type": "LoadImage", "_meta": {"title": "Original person"}}
+                wf2[NODE_SEG]["inputs"]["image"] = ["201", 0]
+                wf2[NODE_SEG]["inputs"]["target"] = target
+                wf2[NODE_SEG]["inputs"]["mode"] = "below_hem"
+                wf2[NODE_PROMPT]["inputs"]["text"] = "retain the clothe features. " + lower_prompt
+                wf2[NODE_SAMPLER]["inputs"]["seed"] = seed
+                wf2[NODE_SAMPLER]["inputs"]["steps"] = steps
+                wf2["71"]["inputs"]["guidance"] = guidance
+                wf2["88"]["inputs"]["lora_1"]["on"] = False
+                wf2[NODE_SAVE]["inputs"]["filename_prefix"] = f"tryon_{job}_p2"
+                img2 = await _run_pass(client, wf2, job + "b")
+            return Response(content=img2, media_type="image/png",
+                            headers={"X-Seed": str(seed), "X-Pass1": f"tryon_{job}_p1"})
 
         @web.post("/tryon/sync")
         async def tryon_sync(

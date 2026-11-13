@@ -58,6 +58,7 @@ class TryOnMask:
                 "blur": ("INT", {"default": 12, "min": 0, "max": 60}),
                 "use_segmentation": ("BOOLEAN", {"default": True}),
                 "fill_below_hem": ("BOOLEAN", {"default": True}),
+                "mode": (["garment", "below_hem"], {"default": "garment"}),
             },
         }
 
@@ -66,7 +67,7 @@ class TryOnMask:
     FUNCTION = "run"
     CATEGORY = "tryon"
 
-    def run(self, image, garment, target, grow_percent=6, blur=12, use_segmentation=True, fill_below_hem=True):
+    def run(self, image, garment, target, grow_percent=6, blur=12, use_segmentation=True, fill_below_hem=True, mode="garment"):
         g = torch.clamp(garment[0] * 255, 0, 255).byte().cpu().numpy()      # RGB
         g_bgr = g[:, :, ::-1].copy()
         masks, debugs = [], []
@@ -74,7 +75,7 @@ class TryOnMask:
             rgb = torch.clamp(img * 255, 0, 255).byte().cpu().numpy()
             seg = _segment(rgb) if use_segmentation else None
             m, dbg = gm.build_mask(rgb, g_bgr, target, seg, grow_frac=grow_percent / 100.0, blur=blur,
-                                   fill_below_hem=fill_below_hem)
+                                   fill_below_hem=fill_below_hem, mode=mode)
             masks.append(torch.from_numpy(m))
             debugs.append(torch.from_numpy(dbg.astype(np.float32) / 255.0))
         return torch.stack(masks), torch.stack(debugs)

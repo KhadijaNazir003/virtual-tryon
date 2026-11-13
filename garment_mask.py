@@ -107,8 +107,15 @@ def warp_silhouette(sil, anchors, k, target, H, W):
         M = cv2.getPerspectiveTransform(src, dst)
         return cv2.warpPerspective(sil, M, (W, H), flags=cv2.INTER_NEAREST)
 
-    # tops/dresses: use shoulders + hem for the body, then add sleeves from the keypoint chain
-    sh_pad = 0.12 * sh_w
+    # tops/dresses: use shoulders + hem for the body, then add sleeves from the keypoint chain.
+    # Side pose: measured shoulder width shrinks vs torso height; widen the silhouette to compensate
+    # so a turned body and the far arm are still fully covered.
+    torso_h = float(np.linalg.norm(hip_mid - (k["l_sh"] + k["r_sh"]) / 2))
+    ratio = sh_w / max(torso_h, 1.0)                 # ~0.8 frontal, ~0.5 at 45 deg, ~0.3 profile
+    # MediaPipe shoulder points sit inboard of the real shoulders: frontal ~0.55-0.65, 45deg ~0.4, profile ~0.25
+    turn = float(np.clip((0.52 - ratio) / 0.25, 0.0, 1.0))   # 0 = frontal, 1 = strong side pose
+    side_scale = 1.0 + 0.7 * turn                      # up to ~1.7x wider sleeves when turned
+    sh_pad = (0.12 + 0.25 * turn) * sh_w
     # garment image-left = wearer's right (r_*), which is image-left in the person photo too
     src = np.float32([anchors["sh_l"], anchors["sh_r"], anchors["hem"]])
     knee_y = (k["l_knee"][1] + k["r_knee"][1]) / 2
@@ -121,12 +128,17 @@ def warp_silhouette(sil, anchors, k, target, H, W):
                       [(k["l_sh"][0] + k["r_sh"][0]) / 2, hem_y]])
     M = cv2.getAffineTransform(src, dst)
     body = cv2.warpAffine(sil, M, (W, H), flags=cv2.INTER_NEAREST)
+    if turn > 0.05:
+        # horizontal dilation only (ellipse wider than tall) so the hem height is unchanged
+        kx = max(3, int(0.25 * sh_w * turn)); ky = 3
+        body = cv2.dilate(body, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * kx + 1, 2 * ky + 1)))
 
     # sleeves: garment sleeve length relative to its shoulder width -> fraction of the arm
     sleeve_len = max(np.linalg.norm(np.array(anchors["cuff_l"]) - np.array(anchors["sh_l"])),
                      np.linalg.norm(np.array(anchors["cuff_r"]) - np.array(anchors["sh_r"])))
     frac = float(np.clip(sleeve_len / max(g_shw, 1) * 0.9, 0.15, 1.1))   # 1.0 ≈ to the wrist
     sleeves = np.zeros((H, W), np.uint8)
+    sleeve_t = int(0.42 * sh_w * side_scale)
     for sh, el, wr in (("l_sh", "l_el", "l_wr"), ("r_sh", "r_el", "r_wr")):
         upper = np.linalg.norm(k[el] - k[sh]); lower = np.linalg.norm(k[wr] - k[el])
         total = frac * (upper + lower)
@@ -137,7 +149,7 @@ def warp_silhouette(sil, anchors, k, target, H, W):
             end = k[el] + (k[wr] - k[el]) * min(1.0, (total - upper) / max(lower, 1))
             pts = [k[sh], k[el], end]
         for a, b in zip(pts[:-1], pts[1:]):
-            cv2.line(sleeves, tuple(np.int32(a)), tuple(np.int32(b)), 1, int(0.42 * sh_w))
+            cv2.line(sleeves, tuple(np.int32(a)), tuple(np.int32(b)), 1, sleeve_t)
     collar = np.zeros((H, W), np.uint8)
     c = ((k["l_sh"] + k["r_sh"]) / 2); c[1] -= 0.10 * sh_w
     cv2.circle(collar, tuple(np.int32(c)), int(0.28 * sh_w), 1, -1)
@@ -164,12 +176,12 @@ def protected_regions(k, seg, H, W):
     cv2.circle(p, tuple(np.int32(k["nose"])), int(0.36 * sh_w), 1, -1)
     for wr, el in (("l_wr", "l_el"), ("r_wr", "r_el")):
         d = k[wr] - k[el]; n = np.linalg.norm(d) + 1e-6
-        # hand: a capsule from the wrist outward along the forearm direction; wrist band: small disk
-        hand_c = k[wr] + d / n * 0.22 * sh_w
-        cv2.circle(p, tuple(np.int32(hand_c)), int(0.14 * sh_w), 1, -1)
-        cv2.line(p, tuple(np.int32(k[wr])), tuple(np.int32(hand_c)), 1, int(0.22 * sh_w))
-        cv2.circle(p, tuple(np.int32(k[wr])), int(0.09 * sh_w), 1, -1)
-    return cv2.dilate(p, np.ones((7, 7), np.uint8))
+        # hand only: a capsule starting just beyond the wrist, so an old sleeve cuff at the wrist stays repaintable
+        start = k[wr] + d / n * 0.06 * sh_w
+        hand_c = k[wr] + d / n * 0.24 * sh_w
+        cv2.circle(p, tuple(np.int32(hand_c)), int(0.12 * sh_w), 1, -1)
+        cv2.line(p, tuple(np.int32(start)), tuple(np.int32(hand_c)), 1, int(0.18 * sh_w))
+    return cv2.dilate(p, np.ones((5, 5), np.uint8))
 
 
 # ---------------------------------------------------------------- main
@@ -177,7 +189,12 @@ REMOVE_LABELS = {"top": (4, 7, 17), "long_top": (4, 7, 17), "dress": (4, 5, 6, 7
                  "bottom": (5, 6), "wide_bottom": (5, 6)}
 
 
-def build_mask(person_rgb, garment_bgra, target="top", seg=None, grow_frac=0.06, blur=12, fill_below_hem=True):
+def build_mask(person_rgb, garment_bgra, target="top", seg=None, grow_frac=0.06, blur=12, fill_below_hem=True,
+               mode="garment"):
+    """
+    mode = "garment"   : mask for the new garment (default)
+    mode = "below_hem" : only the old garment BELOW the new garment's hem (for a second, lower-body pass)
+    """
     """
     person_rgb : HxWx3 uint8 RGB
     garment_bgra: product photo (BGR or BGRA)
@@ -187,6 +204,10 @@ def build_mask(person_rgb, garment_bgra, target="top", seg=None, grow_frac=0.06,
     H, W = person_rgb.shape[:2]
     k = pose_keypoints(person_rgb)
     sil = garment_alpha(garment_bgra)
+    if sil.mean() < 0.02:
+        raise RuntimeError("garment silhouette is empty: the 'garment' input must be the garment product photo "
+                           "(plain background), not a blank/white image. In a below_hem pass, feed the blank image to "
+                           "the Clothe node only and keep the real garment on the mask node.")
     if k is None:
         # fallback: old garment only
         m = np.zeros((H, W), np.uint8) if seg is None else np.isin(seg, REMOVE_LABELS[target]).astype(np.uint8)
@@ -196,12 +217,48 @@ def build_mask(person_rgb, garment_bgra, target="top", seg=None, grow_frac=0.06,
         anchors = garment_anchors(sil, target)
         m = warp_silhouette(sil, anchors, k, target, H, W)
         sh_w = float(np.linalg.norm(k["l_sh"] - k["r_sh"]))
-        grow = max(3, int(grow_frac * sh_w))
+        torso_h = float(np.linalg.norm((k["l_hip"] + k["r_hip"]) / 2 - (k["l_sh"] + k["r_sh"]) / 2))
+        turn = float(np.clip((0.52 - sh_w / max(torso_h, 1.0)) / 0.25, 0.0, 1.0))
+        grow = max(3, int(grow_frac * (1.0 + 1.5 * turn) * max(sh_w, 0.45 * torso_h)))
         m = cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * grow + 1, 2 * grow + 1)))
         ys = np.where(m.any(1))[0]
         hem_y = int(ys.max()) if len(ys) else H
         if seg is not None:
             old = np.isin(seg, REMOVE_LABELS[target]).astype(np.uint8)
+            # grow the old-garment region so its hem and cuff edges fall fully inside the repaint area
+            og = max(3, int(0.035 * H))
+            old = cv2.dilate(old, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * og + 1, 2 * og + 1)))
+            if mode == "below_hem":
+                # start slightly below the new hem so the model sees the new garment's edge as finished
+                top_y = min(H - 1, hem_y + int(0.03 * H))
+                below = np.zeros((H, W), np.uint8); below[top_y:, :] = 1
+                target_below = (old & below).astype(np.uint8)
+                if target_below.mean() > 0.01:
+                    # original photo: the old garment's own labels tell us exactly where it ends
+                    m = target_below
+                else:
+                    # pass-1 image: the leftover old garment is no longer labelled as the target garment
+                    # (segformer reads it as skirt/pants). Take any clothing below the hem, capped at the knee.
+                    any_cloth = np.isin(seg, (4, 5, 6, 7, 8, 17)).astype(np.uint8)
+                    any_cloth = cv2.dilate(any_cloth, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * og + 1, 2 * og + 1)))
+                    m = (any_cloth & below).astype(np.uint8)
+                    knee_y = (k["l_knee"][1] + k["r_knee"][1]) / 2
+                    m[int(knee_y + 0.04 * H):, :] = 0
+                # never touch hands, face, shoes
+                prot = protected_regions(k, seg, H, W)
+                m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((11, 11), np.uint8)).astype(np.float32)
+                m[prot == 1] = 0
+                if blur > 0:
+                    m = cv2.GaussianBlur(m, (0, 0), blur); m[prot == 1] = 0
+                # HARD top edge: nothing above the start row may be touched, so the new garment's hem
+                # is a crisp boundary the model cannot extend across
+                m[:top_y, :] = 0
+                m = np.clip(m, 0, 1)
+                frac = float((m > 0.5).mean())
+                print(f"[tryon-mask] mode=below_hem mask={frac:.3f} top_row={top_y}")
+                dbg = person_rgb.astype(np.float32); a = (0.6 * m)[..., None]
+                dbg = dbg * (1 - a) + np.array([220, 30, 30], np.float32) * a
+                return m, np.clip(dbg, 0, 255).astype(np.uint8)
             if fill_below_hem:
                 # the whole old garment is repainted: above the new hem it becomes the new garment,
                 # below it the model continues whatever is around it (trousers, skin) per the prompt
@@ -218,7 +275,7 @@ def build_mask(person_rgb, garment_bgra, target="top", seg=None, grow_frac=0.06,
     m = np.clip(m, 0, 1)
     frac = float((m > 0.5).mean())
     sil_frac = float(sil.mean())
-    print(f"[tryon-mask] pose={'ok' if k is not None else 'NONE'} silhouette={sil_frac:.3f} "
+    print(f"[tryon-mask] pose={'ok' if k is not None else 'NONE'} turn={turn if k is not None else -1:.2f} silhouette={sil_frac:.3f} "
           f"mask={frac:.3f} target={target} seg={'yes' if seg is not None else 'no'}")
     if frac < 0.01:
         raise RuntimeError(
