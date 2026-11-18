@@ -52,9 +52,7 @@ CUSTOM_NODE_REPOS = [
     "https://github.com/kijai/ComfyUI-KJNodes",
     "https://github.com/rgthree/rgthree-comfy",
     "https://github.com/lldacing/ComfyUI_Patches_ll",
-    "https://github.com/city96/ComfyUI-GGUF",
-    "https://github.com/shiimizu/ComfyUI_smZNodes",
-    "https://github.com/rcsaquino/comfyui-custom-nodes",
+    # GGUF / smZNodes / rcsaquino removed: not used by the workflow (rcsaquino needs rembg and never imported)
 ]
 
 CLONE_NODES_CMD = " && ".join(
@@ -260,7 +258,7 @@ class ComfyServer:
             target: str = Form("top", description="top | long_top | dress | bottom | wide_bottom"),
             guidance: float = Form(40.0),
             turbo: bool = Form(False, description="enable the FLUX.1-Turbo LoRA (faster, weaker reference fidelity)"),
-            fill_below_hem: bool = Form(True, description="repaint old garment below the new hem as the surrounding clothing"),
+            fill_below_hem: bool = Form(False, description="single-pass: repaint old garment below the new hem too (prefer /tryon/twopass)"),
         ):
             job = uuid.uuid4().hex[:8]
             person_bytes = await person.read()
@@ -342,6 +340,26 @@ class ComfyServer:
                 raise HTTPException(500, payload)
             return JSONResponse({"job_id": prompt_id, "status": state}, status_code=202)
 
+        async def _stats(client, tag):
+            try:
+                r = await client.get(f"{base}/view", params={"filename": f"{tag}_stats.json", "subfolder": "", "type": "output"})
+                return r.json() if r.status_code == 200 else {}
+            except Exception:
+                return {}
+
+        def _stats_headers(prefix, s):
+            return {f"X-{prefix}-Pose": str(s.get("pose")), f"X-{prefix}-Turn": f"{s.get('turn', -1):.2f}",
+                    f"X-{prefix}-Mask": f"{s.get('mask', -1):.3f}", f"X-{prefix}-OldBelowHem": f"{s.get('old_below_hem', -1):.3f}"}
+
+        @web.get("/output/{prefix}")
+        async def output_by_prefix(prefix: str):
+            """Fetch the most recent ComfyUI output image whose filename starts with prefix (e.g. tryon_<job>_p1)."""
+            import glob
+            files = sorted(glob.glob(f"{COMFY_DIR}/output/{prefix}*.png"), key=os.path.getmtime)
+            if not files:
+                raise HTTPException(404, f"no output starting with {prefix}")
+            return Response(content=Path(files[-1]).read_bytes(), media_type="image/png")
+
         @web.post("/mask")
         async def mask_preview(
             person: UploadFile = File(...),
@@ -356,7 +374,8 @@ class ComfyServer:
                 wf = {
                     "1": {"inputs": {"image": p}, "class_type": "LoadImage"},
                     "2": {"inputs": {"image": g}, "class_type": "LoadImage"},
-                    "3": {"inputs": {"image": ["1", 0], "garment": ["2", 0], "target": target}, "class_type": "TryOnMask"},
+                    "3": {"inputs": {"image": ["1", 0], "garment": ["2", 0], "target": target, "fill_below_hem": False,
+                                     "stats_tag": f"maskdbg_{job}"}, "class_type": "TryOnMask"},
                     "4": {"inputs": {"images": ["3", 1], "filename_prefix": f"maskdbg_{job}"}, "class_type": "SaveImage"},
                 }
                 r = await client.post(f"{base}/prompt", json={"prompt": wf, "client_id": job})
@@ -378,7 +397,8 @@ class ComfyServer:
                 info = entry["outputs"]["4"]["images"][0]
                 out = await client.get(f"{base}/view", params={"filename": info["filename"],
                                                                "subfolder": info.get("subfolder", ""), "type": info["type"]})
-            return Response(content=out.content, media_type="image/png")
+                st = await _stats(client, f"maskdbg_{job}")
+            return Response(content=out.content, media_type="image/png", headers=_stats_headers("Mask", st))
 
         async def _run_pass(client, wf, job):
             r = await client.post(f"{base}/prompt", json={"prompt": wf, "client_id": job})
@@ -395,6 +415,7 @@ class ComfyServer:
             raise HTTPException(504, "pass timed out")
 
         @web.post("/tryon/twopass")
+        @web.post("/tryon/auto")
         async def tryon_twopass(
             person: UploadFile = File(...),
             garment: UploadFile = File(...),
@@ -403,9 +424,13 @@ class ComfyServer:
             steps: int = Form(20),
             target: str = Form("top"),
             guidance: float = Form(40.0),
-            lower_prompt: str = Form("the trousers already being worn continue naturally below the hem; bare forearms below the sleeves; plain fabric, no new garment"),
+            lower_prompt: str = Form("plain loose trousers from the waist down to the ankle, same fabric and colour as the trousers visible at the bottom; no tunic, no kurta, no overgarment; bare forearms"),
+            return_pass1: bool = Form(False, description="return pass-1 | final side by side (debug)"),
+            auto: str = Form("auto", description="auto = run pass 2 only if old garment remains below the new hem; always; never"),
+            min_below_hem: float = Form(0.01, description="fraction of image of old garment below hem that triggers pass 2"),
         ):
-            """Shorter garment over a longer one, deterministically:
+            """One call for any top/dress. Pass 1 = new garment. Pass 2 (only when needed, decided from the
+            mask stats) = repaint old garment left below the new hem as the existing lower clothing.
             pass 1 = new garment, mask stops at its own hem;
             pass 2 = repaint only the old garment below that hem as the existing lower clothing."""
             job = uuid.uuid4().hex[:8]
@@ -429,8 +454,17 @@ class ComfyServer:
                 wf[NODE_SEG]["inputs"]["target"] = target
                 wf[NODE_SEG]["inputs"]["fill_below_hem"] = False
                 wf[NODE_SEG]["inputs"]["mode"] = "garment"
+                wf[NODE_SEG]["inputs"]["stats_tag"] = f"tryon_{job}_p1"
                 wf[NODE_SAVE]["inputs"]["filename_prefix"] = f"tryon_{job}_p1"
                 img1 = await _run_pass(client, wf, job + "a")
+                st1 = await _stats(client, f"tryon_{job}_p1")
+
+                # ---- decide: is there old garment left below the new hem? (node reports the fraction)
+                need_pass2 = (auto == "auto" and st1.get("old_below_hem", 0.0) > min_below_hem) or auto == "always"
+                if not need_pass2:
+                    hdr = {"X-Seed": str(seed), "X-Two-Pass": "False"}
+                    hdr.update(_stats_headers("P1", st1))
+                    return Response(content=img1, media_type="image/png", headers=hdr)
 
                 # ---- pass 2: lower body, mask = old garment below the new hem, computed on the ORIGINAL photo
                 # (the pass-1 image no longer has the old garment labels where the new one is, but below the hem
@@ -438,12 +472,19 @@ class ComfyServer:
                 p1_name = await upload(client, img1, f"{job}_pass1.png")
                 wf2 = deepcopy(workflow)
                 wf2[NODE_PERSON]["inputs"]["image"] = p1_name            # pixels to repaint from
-                wf2[NODE_GARMENT]["inputs"]["image"] = g_name            # reference still the garment (for hem position)
+                # pass 2 must NOT see the garment as a reference (ACE++ would copy it into the hole), but the
+                # mask node still needs it for the hem position -> blank image for the canvas, real garment for the mask
+                blank = io.BytesIO(); Image.new("RGB", (768, 1024), (245, 245, 245)).save(blank, format="PNG")
+                blank_name = await upload(client, blank.getvalue(), f"{job}_blank.png")
+                wf2[NODE_GARMENT]["inputs"]["image"] = blank_name
+                wf2["202"] = {"inputs": {"image": g_name}, "class_type": "LoadImage", "_meta": {"title": "Garment (mask only)"}}
+                wf2[NODE_SEG]["inputs"]["garment"] = ["202", 0]
                 # mask node reads the ORIGINAL person for segmentation/pose:
                 wf2["201"] = {"inputs": {"image": p_name}, "class_type": "LoadImage", "_meta": {"title": "Original person"}}
                 wf2[NODE_SEG]["inputs"]["image"] = ["201", 0]
                 wf2[NODE_SEG]["inputs"]["target"] = target
                 wf2[NODE_SEG]["inputs"]["mode"] = "below_hem"
+                wf2[NODE_SEG]["inputs"]["stats_tag"] = f"tryon_{job}_p2"
                 wf2[NODE_PROMPT]["inputs"]["text"] = "retain the clothe features. " + lower_prompt
                 wf2[NODE_SAMPLER]["inputs"]["seed"] = seed
                 wf2[NODE_SAMPLER]["inputs"]["steps"] = steps
@@ -451,8 +492,18 @@ class ComfyServer:
                 wf2["88"]["inputs"]["lora_1"]["on"] = False
                 wf2[NODE_SAVE]["inputs"]["filename_prefix"] = f"tryon_{job}_p2"
                 img2 = await _run_pass(client, wf2, job + "b")
-            return Response(content=img2, media_type="image/png",
-                            headers={"X-Seed": str(seed), "X-Pass1": f"tryon_{job}_p1"})
+                st2 = await _stats(client, f"tryon_{job}_p2")
+            hdr = {"X-Seed": str(seed), "X-Pass1": f"tryon_{job}_p1", "X-Two-Pass": "True"}
+            hdr.update(_stats_headers("P1", st1)); hdr.update(_stats_headers("P2", st2))
+            if return_pass1:
+                # side-by-side: pass-1 | final, so both can be inspected from one response
+                a = Image.open(io.BytesIO(img1)).convert("RGB"); b = Image.open(io.BytesIO(img2)).convert("RGB")
+                h = max(a.height, b.height)
+                sheet = Image.new("RGB", (a.width + b.width + 16, h), (255, 255, 255))
+                sheet.paste(a, (0, 0)); sheet.paste(b, (a.width + 16, 0))
+                buf = io.BytesIO(); sheet.save(buf, format="PNG")
+                return Response(content=buf.getvalue(), media_type="image/png", headers=hdr)
+            return Response(content=img2, media_type="image/png", headers=hdr)
 
         @web.post("/tryon/sync")
         async def tryon_sync(
@@ -465,7 +516,7 @@ class ComfyServer:
             target: str = Form("top"),
             guidance: float = Form(40.0),
             turbo: bool = Form(False),
-            fill_below_hem: bool = Form(True),
+            fill_below_hem: bool = Form(False),
             max_wait: int = Form(600),
         ):
             """Convenience: submit and wait (for curl). Prefer /tryon + /result for apps."""

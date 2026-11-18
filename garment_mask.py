@@ -111,9 +111,7 @@ def warp_silhouette(sil, anchors, k, target, H, W):
     # Side pose: measured shoulder width shrinks vs torso height; widen the silhouette to compensate
     # so a turned body and the far arm are still fully covered.
     torso_h = float(np.linalg.norm(hip_mid - (k["l_sh"] + k["r_sh"]) / 2))
-    ratio = sh_w / max(torso_h, 1.0)                 # ~0.8 frontal, ~0.5 at 45 deg, ~0.3 profile
-    # MediaPipe shoulder points sit inboard of the real shoulders: frontal ~0.55-0.65, 45deg ~0.4, profile ~0.25
-    turn = float(np.clip((0.52 - ratio) / 0.25, 0.0, 1.0))   # 0 = frontal, 1 = strong side pose
+    turn = _turn_amount(k, sh_w, torso_h)
     side_scale = 1.0 + 0.7 * turn                      # up to ~1.7x wider sleeves when turned
     sh_pad = (0.12 + 0.25 * turn) * sh_w
     # garment image-left = wearer's right (r_*), which is image-left in the person photo too
@@ -123,7 +121,10 @@ def warp_silhouette(sil, anchors, k, target, H, W):
     g_len = anchors["hem"][1] - anchors["sh_l"][1]
     g_shw = anchors["sh_r"][0] - anchors["sh_l"][0]
     hem_y = k["l_sh"][1] + g_len * (sh_w / max(g_shw, 1)) * 1.05
-    hem_y = float(np.clip(hem_y, hip_mid[1] * 0.98, min(H - 1, knee_y + 0.35 * (k["l_ank"][1] - knee_y))))
+    ank_y = (k["l_ank"][1] + k["r_ank"][1]) / 2
+    # tops are capped just below the knee; a dress may run to the ankle (midi / maxi)
+    low_cap = ank_y - 0.02 * H if target == "dress" else knee_y + 0.35 * (ank_y - knee_y)
+    hem_y = float(np.clip(hem_y, hip_mid[1] * 0.98, min(H - 1, low_cap)))
     dst = np.float32([[k["r_sh"][0] - sh_pad, k["r_sh"][1]], [k["l_sh"][0] + sh_pad, k["l_sh"][1]],
                       [(k["l_sh"][0] + k["r_sh"][0]) / 2, hem_y]])
     M = cv2.getAffineTransform(src, dst)
@@ -138,7 +139,7 @@ def warp_silhouette(sil, anchors, k, target, H, W):
                      np.linalg.norm(np.array(anchors["cuff_r"]) - np.array(anchors["sh_r"])))
     frac = float(np.clip(sleeve_len / max(g_shw, 1) * 0.9, 0.15, 1.1))   # 1.0 ≈ to the wrist
     sleeves = np.zeros((H, W), np.uint8)
-    sleeve_t = int(0.42 * sh_w * side_scale)
+    sleeve_t = int(0.30 * sh_w * side_scale)   # thinner tube: the old-garment segmentation adds the real sleeve outline
     for sh, el, wr in (("l_sh", "l_el", "l_wr"), ("r_sh", "r_el", "r_wr")):
         upper = np.linalg.norm(k[el] - k[sh]); lower = np.linalg.norm(k[wr] - k[el])
         total = frac * (upper + lower)
@@ -155,6 +156,18 @@ def warp_silhouette(sil, anchors, k, target, H, W):
     cv2.circle(collar, tuple(np.int32(c)), int(0.28 * sh_w), 1, -1)
     return np.maximum(np.maximum(body, sleeves), collar)
 
+
+
+def _turn_amount(k, sh_w, torso_h):
+    """0 = frontal, 1 = strong side pose. Uses two cues so narrow shoulders alone don't trigger it:
+    shoulder width / torso height AND hip width / shoulder width (hips stay wide when frontal)."""
+    hip_w = float(np.linalg.norm(k["l_hip"] - k["r_hip"]))
+    r1 = sh_w / max(torso_h, 1.0)            # frontal ~0.5-0.7 (MediaPipe shoulders sit inboard)
+    r2 = hip_w / max(sh_w, 1.0)              # frontal ~0.5-0.8; side pose both shrink -> r2 stays ~ but r1 drops
+    t1 = np.clip((0.45 - r1) / 0.20, 0.0, 1.0)
+    # only count it as turned if hips are ALSO narrow in absolute terms (relative to torso height)
+    t2 = np.clip((0.30 - hip_w / max(torso_h, 1.0)) / 0.15, 0.0, 1.0)
+    return float(min(t1, t2))
 
 # ---------------------------------------------------------------- protection
 def protected_regions(k, seg, H, W):
@@ -185,11 +198,12 @@ def protected_regions(k, seg, H, W):
 
 
 # ---------------------------------------------------------------- main
+LAST_STATS = {}
 REMOVE_LABELS = {"top": (4, 7, 17), "long_top": (4, 7, 17), "dress": (4, 5, 6, 7, 8, 17),
                  "bottom": (5, 6), "wide_bottom": (5, 6)}
 
 
-def build_mask(person_rgb, garment_bgra, target="top", seg=None, grow_frac=0.06, blur=12, fill_below_hem=True,
+def build_mask(person_rgb, garment_bgra, target="top", seg=None, grow_frac=0.14, blur=16, fill_below_hem=True,
                mode="garment"):
     """
     mode = "garment"   : mask for the new garment (default)
@@ -218,7 +232,7 @@ def build_mask(person_rgb, garment_bgra, target="top", seg=None, grow_frac=0.06,
         m = warp_silhouette(sil, anchors, k, target, H, W)
         sh_w = float(np.linalg.norm(k["l_sh"] - k["r_sh"]))
         torso_h = float(np.linalg.norm((k["l_hip"] + k["r_hip"]) / 2 - (k["l_sh"] + k["r_sh"]) / 2))
-        turn = float(np.clip((0.52 - sh_w / max(torso_h, 1.0)) / 0.25, 0.0, 1.0))
+        turn = _turn_amount(k, sh_w, torso_h)
         grow = max(3, int(grow_frac * (1.0 + 1.5 * turn) * max(sh_w, 0.45 * torso_h)))
         m = cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * grow + 1, 2 * grow + 1)))
         ys = np.where(m.any(1))[0]
@@ -255,6 +269,8 @@ def build_mask(person_rgb, garment_bgra, target="top", seg=None, grow_frac=0.06,
                 m[:top_y, :] = 0
                 m = np.clip(m, 0, 1)
                 frac = float((m > 0.5).mean())
+                LAST_STATS.clear()
+                LAST_STATS.update(dict(pose=True, turn=0.0, mask=frac, old_below_hem=-1.0, hem_y=int(hem_y), top_row=int(top_y)))
                 print(f"[tryon-mask] mode=below_hem mask={frac:.3f} top_row={top_y}")
                 dbg = person_rgb.astype(np.float32); a = (0.6 * m)[..., None]
                 dbg = dbg * (1 - a) + np.array([220, 30, 30], np.float32) * a
@@ -275,6 +291,14 @@ def build_mask(person_rgb, garment_bgra, target="top", seg=None, grow_frac=0.06,
     m = np.clip(m, 0, 1)
     frac = float((m > 0.5).mean())
     sil_frac = float(sil.mean())
+    # how much old garment lies below the new hem (drives the two-pass decision)
+    below_frac = 0.0
+    if seg is not None and k is not None:
+        oldg = np.isin(seg, REMOVE_LABELS[target])
+        below_frac = float(oldg[min(H - 1, hem_y + int(0.03 * H)):, :].mean())
+    LAST_STATS.update(dict(pose=k is not None, turn=turn if k is not None else -1, mask=frac,
+                           old_below_hem=below_frac, hem_y=int(hem_y)))
+    print(f"[tryon-mask] old_below_hem={below_frac:.3f}")
     print(f"[tryon-mask] pose={'ok' if k is not None else 'NONE'} turn={turn if k is not None else -1:.2f} silhouette={sil_frac:.3f} "
           f"mask={frac:.3f} target={target} seg={'yes' if seg is not None else 'no'}")
     if frac < 0.01:
