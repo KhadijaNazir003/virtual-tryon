@@ -54,9 +54,12 @@ class TryOnMask:
                 "target": (list(gm.REMOVE_LABELS.keys()), {"default": "top"}),
             },
             "optional": {
-                "grow_percent": ("INT", {"default": 6, "min": 0, "max": 40}),
-                "blur": ("INT", {"default": 12, "min": 0, "max": 60}),
+                "grow_percent": ("INT", {"default": 14, "min": 0, "max": 40}),
+                "blur": ("INT", {"default": 16, "min": 0, "max": 60}),
                 "use_segmentation": ("BOOLEAN", {"default": True}),
+                "fill_below_hem": ("BOOLEAN", {"default": True}),
+                "mode": (["garment", "below_hem"], {"default": "garment"}),
+                "stats_tag": ("STRING", {"default": ""}),
             },
         }
 
@@ -65,16 +68,25 @@ class TryOnMask:
     FUNCTION = "run"
     CATEGORY = "tryon"
 
-    def run(self, image, garment, target, grow_percent=6, blur=12, use_segmentation=True):
+    def run(self, image, garment, target, grow_percent=14, blur=16, use_segmentation=True, fill_below_hem=True, mode="garment", stats_tag=""):
         g = torch.clamp(garment[0] * 255, 0, 255).byte().cpu().numpy()      # RGB
         g_bgr = g[:, :, ::-1].copy()
         masks, debugs = [], []
         for img in image:
             rgb = torch.clamp(img * 255, 0, 255).byte().cpu().numpy()
             seg = _segment(rgb) if use_segmentation else None
-            m, dbg = gm.build_mask(rgb, g_bgr, target, seg, grow_frac=grow_percent / 100.0, blur=blur)
+            m, dbg = gm.build_mask(rgb, g_bgr, target, seg, grow_frac=grow_percent / 100.0, blur=blur,
+                                   fill_below_hem=fill_below_hem, mode=mode)
             masks.append(torch.from_numpy(m))
             debugs.append(torch.from_numpy(dbg.astype(np.float32) / 255.0))
+        # stats sidecar for the API: always written as <tag>_stats.json (tag defaults to "last")
+        try:
+            import json, folder_paths
+            tag = stats_tag or "last"
+            with open(os.path.join(folder_paths.get_output_directory(), f"{tag}_stats.json"), "w") as f:
+                json.dump(dict(gm.LAST_STATS, mode=mode, target=target), f)
+        except Exception as e:
+            print("[tryon-mask] stats sidecar not written:", e)
         return torch.stack(masks), torch.stack(debugs)
 
 
