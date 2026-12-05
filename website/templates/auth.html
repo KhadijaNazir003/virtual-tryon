@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Create profile' if mode == 'register' else 'Log in' }}{% endblock %}
+{% block page %}auth{% endblock %}
+{% block tray %}{% endblock %}
+{% block content %}
+<section class="wrap auth">
+  <div class="card auth-card">
+    {% if mode == 'register' %}
+      <h1 class="h2">Create your profile</h1>
+      <p class="muted">It takes under a minute. Next you'll add a few body details for a better fit.</p>
+    {% else %}
+      <h1 class="h2">Welcome back</h1>
+      <p class="muted">Log in to continue trying things on.</p>
+    {% endif %}
+    <form method="post" class="form" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label class="field">
+        <span>Email</span>
+        <input type="email" name="email" value="{{ email or '' }}" autocomplete="email" required autofocus>
+      </label>
+      <label class="field">
+        <span>Password</span>
+        <div class="pw-wrap">
+          <input type="password" name="password" autocomplete="{{ 'new-password' if mode == 'register' else 'current-password' }}" minlength="6" required>
+          <button type="button" class="pw-show" data-pw-toggle>Show</button>
+        </div>
+        {% if mode == 'register' %}<small class="hint">At least 6 characters.</small>{% endif %}
+      </label>
+      {% if mode == 'register' %}
+      <label class="field">
+        <span>Confirm password</span>
+        <input type="password" name="password2" autocomplete="new-password" required>
+      </label>
+      {% endif %}
+      <button class="btn btn-lg btn-block" type="submit">{{ 'Create account' if mode == 'register' else 'Log in' }}</button>
+    </form>
+    <p class="auth-switch">
+      {% if mode == 'register' %}
+        Already have a profile? <a href="{{ url_for('login') }}">Log in</a>
+      {% else %}
+        New here? <a href="{{ url_for('register') }}">Create a profile</a>
+      {% endif %}
+    </p>
+  </div>
+</section>
+{% endblock %}

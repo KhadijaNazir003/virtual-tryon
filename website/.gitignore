@@ -1,0 +1,7 @@
+.venv/
+instance/
+__pycache__/
+
+# the repo root ignores all images; the catalogue's garment images are part of the site
+!static/garments/*.png
+!static/garments/thumbs/*.webp

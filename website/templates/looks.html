@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}My Looks{% endblock %}
+{% block page %}looks{% endblock %}
+{% block content %}
+<section class="wrap page">
+  <div class="page-head page-head-row">
+    <div>
+      <h1>My Looks</h1>
+      <p class="muted">Every outfit you've tried on, newest first.</p>
+    </div>
+    <a class="btn" href="{{ url_for('studio') }}">New try-on</a>
+  </div>
+
+  {% if not looks %}
+    <div class="empty-state card">
+      <div class="empty-icon">👗</div>
+      <h2 class="h3">No looks yet</h2>
+      <p class="muted">Pick an outfit and try it on. It will be saved here.</p>
+      <a class="btn" href="{{ url_for('catalogue') }}">Browse the catalogue</a>
+    </div>
+  {% else %}
+  <div class="looks-grid">
+    {% for l in looks %}
+    <article class="card look">
+      <div class="look-img">
+        <img src="{{ l.result or l.person }}" alt="Try-on from {{ l.created }}" loading="lazy">
+        {% if l.status == 'done' %}
+          <span class="badge badge-ok">Ready</span>
+        {% elif l.status == 'failed' %}
+          <span class="badge badge-err">Failed</span>
+        {% else %}
+          <span class="badge badge-wait">Awaiting model</span>
+        {% endif %}
+      </div>
+      <div class="look-body">
+        <div class="look-garments">
+          {% for g, size in l.garments %}
+            <div class="lg">
+              <img src="{{ g.image }}" alt="">
+              <span><strong>{{ g.name }}</strong><small class="muted">{{ g.color }}{% if size %} · Size {{ size }}{% endif %}</small></span>
+            </div>
+          {% endfor %}
+        </div>
+        <div class="look-foot">
+          <span class="muted small">{{ l.created }}</span>
+          <div class="look-actions">
+            {% if l.result %}<a class="link small" href="{{ l.result }}" download>Download</a>{% endif %}
+            <form method="post" action="{{ url_for('delete_look', tid=l.id) }}" onsubmit="return confirm('Delete this look?')">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="link small link-muted" type="submit">Delete</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

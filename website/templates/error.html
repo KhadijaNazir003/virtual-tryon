@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Oops{% endblock %}
+{% block tray %}{% endblock %}
+{% block content %}
+<section class="wrap empty-state" style="padding:80px 0">
+  <div class="empty-icon">{{ code }}</div>
+  <h1 class="h2">{{ msg }}</h1>
+  <a class="btn" href="{{ url_for('index') }}">Back to home</a>
+</section>
+{% endblock %}
