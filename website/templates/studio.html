@@ -1,0 +1,123 @@
+{% extends "base.html" %}
+{% block title %}Try-On Studio{% endblock %}
+{% block page %}studio{% endblock %}
+{% block tray %}{% endblock %}
+{% block content %}
+<section class="wrap page" data-studio
+         data-has-profile-photo="{{ 1 if profile.photo else 0 }}"
+         data-profile-photo="{{ url_for('media', kind='uploads', name=profile.photo) if profile.photo else '' }}">
+  <div class="page-head page-head-row">
+    <div>
+      <h1>Try-On Studio</h1>
+      <p class="muted">Three quick steps: your photo, your outfit, then try it on.</p>
+    </div>
+    <span class="status-pill {{ 'ok' if model_status.ready else 'wait' }}" title="Try-on model status">
+      <span class="status-dot"></span>
+      Model: {{ model_status.name if model_status.ready else 'coming soon' }}
+    </span>
+  </div>
+
+  <div class="studio">
+    <!-- STEP 1: PHOTO -->
+    <div class="card panel">
+      <h2 class="panel-title"><span class="sec-num">1</span> Your photo</h2>
+
+      {% if profile.photo %}
+      <div class="seg seg-full" role="group" aria-label="Photo source">
+        <button type="button" class="seg-btn active" data-src="saved">Use saved photo</button>
+        <button type="button" class="seg-btn" data-src="new">Upload a new one</button>
+      </div>
+      {% endif %}
+
+      <label class="dropzone {{ 'has-image' if profile.photo }}" data-dropzone tabindex="0">
+        <input type="file" accept="image/png,image/jpeg,image/webp" hidden data-person-input>
+        <img data-person-preview alt="Your photo" {% if profile.photo %}src="{{ url_for('media', kind='uploads', name=profile.photo) }}"{% else %}hidden{% endif %}>
+        <div class="dz-empty" {% if profile.photo %}hidden{% endif %}>
+          <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 31V13m0 0l-7 7m7-7l7 7" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 31v5a3 3 0 0 0 3 3h24a3 3 0 0 0 3-3v-5" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>
+          <strong>Tap to upload or drag a photo here</strong>
+          <small>JPG, PNG or WEBP · up to 12 MB</small>
+        </div>
+        <button type="button" class="dz-change" data-dz-change hidden>Change</button>
+      </label>
+
+      <label class="check" data-save-wrap hidden><input type="checkbox" data-save-profile checked> Save as my profile photo</label>
+
+      <details class="tips-box">
+        <summary>Tips for the best result</summary>
+        <ul class="tips">
+          <li>Full body, from head to feet</li>
+          <li>Stand straight, facing the camera, arms slightly away from your body</li>
+          <li>Bright, even light and a plain background</li>
+          <li>Only you in the photo</li>
+        </ul>
+      </details>
+    </div>
+
+    <!-- STEP 2: OUTFIT -->
+    <div class="card panel">
+      <h2 class="panel-title"><span class="sec-num">2</span> Your outfit</h2>
+      <div class="outfit-list" data-outfit
+           data-default-top="{{ profile.top_size or '' }}" data-default-bottom="{{ profile.bottom_size or '' }}"
+           data-default-dress="{{ profile.top_size or '' }}"></div>
+      <p class="muted small" data-outfit-note></p>
+    </div>
+
+    <!-- STEP 3: RESULT -->
+    <div class="card panel panel-result">
+      <h2 class="panel-title"><span class="sec-num">3</span> Your result</h2>
+
+      <div class="result" data-result data-state="idle">
+        <!-- idle -->
+        <div class="r-state r-idle">
+          <svg viewBox="0 0 120 160" aria-hidden="true" class="r-figure">
+            <circle cx="60" cy="28" r="16"/>
+            <path d="M28 156 V86 Q28 54 60 54 Q92 54 92 86 V156"/>
+          </svg>
+          <p><strong>Your try-on result will appear here</strong></p>
+          <p class="muted small">Add your photo and pick an outfit, then press <em>Try it on</em>.</p>
+        </div>
+        <!-- loading -->
+        <div class="r-state r-loading">
+          <div class="spinner" aria-hidden="true"></div>
+          <p><strong data-loading-text>Preparing your photo…</strong></p>
+          <div class="progress"><span data-progress></span></div>
+        </div>
+        <!-- awaiting model -->
+        <div class="r-state r-awaiting">
+          <div class="r-preview">
+            <img data-r-person alt="Your photo">
+            <div class="r-overlay-garments" data-r-garments></div>
+            <span class="r-ribbon">Preview coming soon</span>
+          </div>
+          <p><strong>Saved! The try-on model isn't connected yet.</strong></p>
+          <p class="muted small" data-r-message>Your photo and outfit are saved to My Looks. Results will show here once the model is live.</p>
+        </div>
+        <!-- done -->
+        <div class="r-state r-done">
+          <div class="compare" data-compare>
+            <img data-r-result alt="You wearing the selected outfit">
+            <img data-r-before alt="Your original photo" hidden>
+          </div>
+          <div class="seg seg-full" role="group">
+            <button class="seg-btn active" data-view="after">Try-on</button>
+            <button class="seg-btn" data-view="before">Original</button>
+          </div>
+          <a class="btn btn-ghost btn-block" data-download download="my-try-on.png">Download image</a>
+        </div>
+        <!-- error -->
+        <div class="r-state r-error">
+          <div class="empty-icon">⚠️</div>
+          <p><strong>Something went wrong</strong></p>
+          <p class="muted small" data-r-error></p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="studio-cta">
+    <p class="muted small" data-cta-hint></p>
+    <button class="btn btn-lg" data-generate disabled>✨ Try it on</button>
+    <a class="btn btn-lg btn-ghost" href="{{ url_for('looks') }}" data-see-looks hidden>See My Looks</a>
+  </div>
+</section>
+{% endblock %}

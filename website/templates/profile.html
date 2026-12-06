@@ -1,0 +1,169 @@
+{% extends "base.html" %}
+{% block title %}Your profile{% endblock %}
+{% block page %}profile{% endblock %}
+{% block content %}
+{% set v = form or {} %}
+<section class="wrap page">
+  <div class="page-head">
+    <h1>{{ 'Set up your profile' if request.args.get('welcome') else 'Your profile' }}</h1>
+    <p class="muted">These details help the try-on model fit clothes to your body. Only you can see them.</p>
+  </div>
+
+  <form method="post" enctype="multipart/form-data" class="profile-form" novalidate>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+    <div class="card form-section">
+      <h2 class="h3"><span class="sec-num">1</span> About you</h2>
+      <label class="field">
+        <span>Full name</span>
+        <input type="text" name="full_name" value="{{ v.full_name or '' }}" autocomplete="name" required placeholder="e.g. Ayesha Khan">
+      </label>
+
+      <fieldset class="field">
+        <legend>Gender</legend>
+        <small class="hint">Used to show you the right catalogue first. You can still browse everything.</small>
+        <div class="choice-grid choice-4">
+          {% for val, label, icon in [('female','Female','♀'), ('male','Male','♂'), ('nonbinary','Non-binary','⚥'), ('unspecified','Prefer not to say','·')] %}
+          <label class="choice">
+            <input type="radio" name="gender" value="{{ val }}" {{ 'checked' if v.gender == val }} required>
+            <span class="choice-box"><span class="choice-icon" aria-hidden="true">{{ icon }}</span>{{ label }}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </fieldset>
+
+      <label class="field field-narrow">
+        <span>Age</span>
+        <input type="number" name="age" min="13" max="110" inputmode="numeric" value="{{ v.age or '' }}" required placeholder="years">
+      </label>
+    </div>
+
+    <div class="card form-section">
+      <h2 class="h3"><span class="sec-num">2</span> Body measurements</h2>
+      <div class="two-col">
+        <div class="field" data-unit-group="height">
+          <div class="field-top">
+            <span class="label">Height</span>
+            <div class="seg" role="group" aria-label="Height unit">
+              <button type="button" class="seg-btn active" data-unit="cm">cm</button>
+              <button type="button" class="seg-btn" data-unit="ft">ft / in</button>
+            </div>
+          </div>
+          <div class="unit-pane" data-pane="cm">
+            <div class="input-suffix"><input type="number" name="height_cm" step="0.1" min="90" max="250" inputmode="decimal" value="{{ v.height_cm or '' }}" required placeholder="165"><span>cm</span></div>
+          </div>
+          <div class="unit-pane" data-pane="ft" hidden>
+            <div class="inline-inputs">
+              <div class="input-suffix"><input type="number" min="3" max="8" data-ft placeholder="5"><span>ft</span></div>
+              <div class="input-suffix"><input type="number" min="0" max="11.9" step="0.5" data-in placeholder="5"><span>in</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="field" data-unit-group="weight">
+          <div class="field-top">
+            <span class="label">Weight</span>
+            <div class="seg" role="group" aria-label="Weight unit">
+              <button type="button" class="seg-btn active" data-unit="kg">kg</button>
+              <button type="button" class="seg-btn" data-unit="lb">lb</button>
+            </div>
+          </div>
+          <div class="unit-pane" data-pane="kg">
+            <div class="input-suffix"><input type="number" name="weight_kg" step="0.1" min="25" max="300" inputmode="decimal" value="{{ v.weight_kg or '' }}" required placeholder="60"><span>kg</span></div>
+          </div>
+          <div class="unit-pane" data-pane="lb" hidden>
+            <div class="input-suffix"><input type="number" step="0.5" min="55" max="660" data-lb placeholder="132"><span>lb</span></div>
+          </div>
+        </div>
+      </div>
+
+      <fieldset class="field">
+        <legend>Body shape <span class="optional">optional</span></legend>
+        <div class="choice-grid choice-6">
+          {% for val in ['Slim', 'Athletic', 'Average', 'Curvy', 'Broad', 'Plus'] %}
+          <label class="choice choice-sm">
+            <input type="radio" name="body_shape" value="{{ val|lower }}" {{ 'checked' if v.body_shape == val|lower }}>
+            <span class="choice-box">{{ val }}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </fieldset>
+    </div>
+
+    <div class="card form-section">
+      <h2 class="h3"><span class="sec-num">3</span> Fit &amp; sizes <span class="optional">optional</span></h2>
+      <fieldset class="field">
+        <legend>How do you like clothes to fit?</legend>
+        <div class="choice-grid choice-3">
+          {% for val, label, desc in [('fitted','Fitted','Close to the body'), ('regular','Regular','Classic, easy fit'), ('relaxed','Relaxed','Loose and roomy')] %}
+          <label class="choice">
+            <input type="radio" name="fit_pref" value="{{ val }}" {{ 'checked' if v.fit_pref == val }}>
+            <span class="choice-box"><strong>{{ label }}</strong><small>{{ desc }}</small></span>
+          </label>
+          {% endfor %}
+        </div>
+      </fieldset>
+      <div class="two-col">
+        <label class="field">
+          <span>Usual top size</span>
+          <select name="top_size">
+            <option value="">Not sure</option>
+            {% for s in sizes_top %}<option {{ 'selected' if v.top_size == s }}>{{ s }}</option>{% endfor %}
+          </select>
+        </label>
+        <label class="field">
+          <span>Usual waist size (bottoms)</span>
+          <select name="bottom_size">
+            <option value="">Not sure</option>
+            {% for s in sizes_bottom %}<option {{ 'selected' if v.bottom_size == s }}>{{ s }}</option>{% endfor %}
+          </select>
+        </label>
+      </div>
+    </div>
+
+    <div class="card form-section">
+      <h2 class="h3"><span class="sec-num">4</span> Your try-on photo <span class="optional">optional</span></h2>
+      <p class="muted small">Save a photo here so you don't have to upload it every time. You can also upload one in the studio.</p>
+      <div class="photo-row">
+        <div class="photo-preview" data-photo-preview>
+          {% if profile and profile.photo %}
+            <img src="{{ url_for('media', kind='uploads', name=profile.photo) }}" alt="Your saved photo">
+          {% else %}
+            <svg viewBox="0 0 80 120" aria-hidden="true"><circle cx="40" cy="22" r="13" fill="currentColor"/><path d="M14 118 V70 Q14 44 40 44 Q66 44 66 70 V118" fill="currentColor"/></svg>
+          {% endif %}
+        </div>
+        <div class="photo-actions">
+          <label class="btn btn-ghost">
+            {{ 'Replace photo' if profile and profile.photo else 'Upload photo' }}
+            <input type="file" name="photo" accept="image/png,image/jpeg,image/webp" hidden data-photo-input>
+          </label>
+          {% if profile and profile.photo %}
+          <label class="check"><input type="checkbox" name="remove_photo" value="1"> Remove saved photo</label>
+          {% endif %}
+          <ul class="tips">
+            <li>Full body, standing straight, facing the camera</li>
+            <li>Good lighting and a plain background</li>
+            <li>Fitted clothing works best</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="form-actions">
+      <button type="submit" class="btn btn-lg">{{ 'Save & start browsing' if request.args.get('welcome') else 'Save profile' }}</button>
+    </div>
+  </form>
+
+  {% if not request.args.get('welcome') %}
+  <details class="card danger-zone">
+    <summary>Delete my account</summary>
+    <p class="muted small">This permanently deletes your profile, photos and saved looks.</p>
+    <form method="post" action="{{ url_for('delete_account') }}" class="inline-form" onsubmit="return confirm('Delete your account and all your photos? This cannot be undone.')">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="password" name="password" placeholder="Confirm your password" required autocomplete="current-password">
+      <button class="btn btn-danger" type="submit">Delete account</button>
+    </form>
+  </details>
+  {% endif %}
+</section>
+{% endblock %}

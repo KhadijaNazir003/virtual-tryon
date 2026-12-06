@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Welcome{% endblock %}
+{% block page %}home{% endblock %}
+{% block content %}
+<section class="hero">
+  <div class="wrap hero-inner">
+    <div class="hero-copy">
+      <span class="eyebrow">Virtual try-on</span>
+      <h1>See how it looks <em>on you</em> before you wear it.</h1>
+      <p class="lead">Upload one photo, pick a top and a bottom (or a dress) from our catalogue, and preview the outfit on yourself. No changing rooms, no guesswork.</p>
+      <div class="hero-cta">
+        {% if user %}
+          <a class="btn btn-lg" href="{{ url_for('catalogue') }}">Browse the catalogue</a>
+          <a class="btn btn-lg btn-ghost" href="{{ url_for('studio') }}">Open Try-On Studio</a>
+        {% else %}
+          <a class="btn btn-lg" href="{{ url_for('register') }}">Create your profile</a>
+          <a class="btn btn-lg btn-ghost" href="{{ url_for('catalogue') }}">Just browsing</a>
+        {% endif %}
+      </div>
+    </div>
+    <div class="hero-art" aria-hidden="true">
+      {% for g in hero %}
+      <div class="hero-card hero-card-{{ 'abc'[loop.index0] }}"><img src="{{ g.image }}" alt=""></div>
+      {% endfor %}
+      <div class="hero-blob"></div>
+    </div>
+  </div>
+</section>
+
+<section class="wrap section">
+  <h2 class="section-title">How it works</h2>
+  <ol class="steps">
+    <li class="step">
+      <span class="step-num">1</span>
+      <h3>Create your profile</h3>
+      <p>Tell us your gender, age, height and weight so garments are fitted to your body.</p>
+    </li>
+    <li class="step">
+      <span class="step-num">2</span>
+      <h3>Pick your outfit</h3>
+      <p>Choose a top and a bottom, or a dress, from the catalogue. Mix and match as you like.</p>
+    </li>
+    <li class="step">
+      <span class="step-num">3</span>
+      <h3>Upload &amp; try on</h3>
+      <p>Add a clear, full-body photo and see the outfit on you. Save looks you love.</p>
+    </li>
+  </ol>
+</section>
+
+<section class="wrap section">
+  <div class="section-head">
+    <h2 class="section-title">New in the catalogue</h2>
+    <a href="{{ url_for('catalogue') }}" class="link">See everything →</a>
+  </div>
+  <div class="mini-grid">
+    {% for g in featured %}
+      <a class="mini-card" href="{{ url_for('catalogue') }}#g{{ g.id }}">
+        <div class="mini-img"><img src="{{ g.image }}" alt="{{ g.name }}" loading="lazy"></div>
+        <span>{{ g.name }}</span>
+      </a>
+    {% endfor %}
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}Catalogue{% endblock %}
+{% block page %}catalogue{% endblock %}
+{% block content %}
+<section class="wrap page">
+  <div class="page-head">
+    <h1>Catalogue</h1>
+    <p class="muted">Pick <strong>a top and a bottom</strong>, or <strong>a dress</strong>. Your outfit appears at the bottom of the screen.</p>
+  </div>
+
+  <div class="filters card" data-filters data-default-for="{{ default_for }}" data-logged-in="{{ 1 if user else 0 }}">
+    <div class="filter-row">
+      <div class="tabs" role="tablist" aria-label="Category">
+        <button class="tab active" data-cat="all" role="tab">All</button>
+        <button class="tab" data-cat="top" role="tab">Tops</button>
+        <button class="tab" data-cat="bottom" role="tab">Bottoms</button>
+        <button class="tab" data-cat="dress" role="tab">Dresses</button>
+      </div>
+      <div class="search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <input type="search" placeholder="Search e.g. linen, hoodie, blue" data-search aria-label="Search garments">
+      </div>
+    </div>
+    <div class="filter-row filter-row-2">
+      <div class="seg" role="group" aria-label="Shown for">
+        <button class="seg-btn" data-for="women">Women</button>
+        <button class="seg-btn" data-for="men">Men</button>
+        <button class="seg-btn" data-for="all">Everyone</button>
+      </div>
+      <select data-type aria-label="Garment type">
+        <option value="">All types</option>
+      </select>
+      <div class="swatches" data-swatches aria-label="Colour">
+        {% for name, hex in colors %}
+          <button class="swatch" style="--c: {{ hex }}" data-color="{{ name }}" title="{{ name }}" aria-label="{{ name }}" aria-pressed="false"></button>
+        {% endfor %}
+      </div>
+      {% if user %}
+      <label class="check fav-filter"><input type="checkbox" data-favs> ♥ Favourites only</label>
+      {% endif %}
+    </div>
+  </div>
+
+  <p class="result-count muted" data-count></p>
+
+  <div class="grid" data-grid>
+    {% for g in garments %}
+    <article class="g-card {{ 'selected' if (selection[g.category] and selection[g.category].id == g.id) }}" id="g{{ g.id }}"
+             data-id="{{ g.id }}" data-cat="{{ g.category }}" data-type="{{ g.type }}" data-type-label="{{ g.type_label }}"
+             data-gender="{{ g.gender }}" data-color="{{ g.color }}" data-fav="{{ 1 if g.id in favorites else 0 }}"
+             data-search="{{ (g.name ~ ' ' ~ g.type_label ~ ' ' ~ g.color ~ ' ' ~ g.fabric ~ ' ' ~ g.category)|lower }}">
+      <div class="g-img">
+        <img src="{{ g.image }}" alt="{{ g.name }} in {{ g.color }}" loading="lazy">
+        <span class="g-badge">{{ g.category|title }}</span>
+        <button class="fav-btn {{ 'on' if g.id in favorites }}" data-fav-btn aria-label="Save {{ g.name }} to favourites" aria-pressed="{{ 'true' if g.id in favorites else 'false' }}">
+          <svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>
+        </button>
+      </div>
+      <div class="g-body">
+        <h3 class="g-name">{{ g.name }}</h3>
+        <p class="g-meta"><span class="dot" style="--c: {{ g.color_hex }}"></span>{{ g.color }} · {{ g.type_label }}</p>
+        <p class="g-desc">{{ g.description }}</p>
+        <p class="g-fabric">{{ g.fabric }}{% if g.gender != 'unisex' %} · {{ g.gender|title }}{% else %} · Unisex{% endif %}</p>
+        <button class="btn btn-block g-select" data-select>
+          <span class="when-off">Select {{ g.category }}</span>
+          <span class="when-on">✓ Selected</span>
+        </button>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+
+  <div class="empty-state" data-empty hidden>
+    <div class="empty-icon">🔍</div>
+    <h2 class="h3">Nothing matches those filters</h2>
+    <button class="btn btn-ghost" data-reset>Clear filters</button>
+  </div>
+</section>
+{% endblock %}
