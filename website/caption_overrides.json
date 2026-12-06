@@ -1,0 +1,114 @@
+{
+  "ds_men_01_shorts.png": {
+    "caption": "retain the clothe features. Mid-blue washed denim shorts with a relaxed wide leg, a button-fly waistband with belt loops, front and back pockets, light fading on the thighs, and a raw frayed hem ending just above the knee.",
+    "hem": "knee"
+  },
+  "ds_men_02_tshirt.png": {
+    "caption": "retain the clothe features. A charcoal grey boxy t-shirt in smooth jersey, a crew neckline, short raglan sleeves, a small dark tonal logo on the chest, and a straight hem ending at the hip.",
+    "hem": "hip"
+  },
+  "ds_men_03_puffer.png": {
+    "caption": "retain the clothe features. A dark olive green padded puffer jacket with horizontal quilted channels, a fixed hood, a full-length front zip worn closed, long sleeves with elasticated cuffs, a small chest logo, and a straight hem ending at the hip.",
+    "hem": "hip"
+  },
+  "ds_men_04_hoodie.png": {
+    "caption": "retain the clothe features. A mocha brown oversized pullover hoodie in cotton fleece, a drawstring hood, a kangaroo front pocket, long sleeves with ribbed cuffs, and a ribbed hem ending at the hip.",
+    "hem": "hip"
+  },
+  "ds_men_05_jeans.png": {
+    "caption": "retain the clothe features. Mid-blue washed denim baggy cargo jeans with a wide straight leg, a button waistband with belt loops, cargo flap pockets on the thighs, knee seams, and full-length legs ending at the ankle.",
+    "hem": "ankle"
+  },
+  "ds_men_06_jeans.png": {
+    "caption": "retain the clothe features. Washed black straight-leg denim jeans with a regular waist, belt loops, five pockets, light fading on the thighs, and full-length legs ending at the ankle.",
+    "hem": "ankle"
+  },
+  "ds_men_07_polo.png": {
+    "caption": "retain the clothe features. A black and cream horizontally striped knit polo shirt with a solid black open collar and V-placket, short sleeves with black ribbed cuffs, and a black ribbed hem ending at the hip.",
+    "hem": "hip"
+  },
+  "ds_men_08_longsleeve.png": {
+    "caption": "retain the clothe features. A plain white long-sleeve t-shirt in cotton jersey, a round crew neckline, long sleeves with plain cuffs, and a straight hem ending at the hip.",
+    "hem": "hip"
+  },
+  "ds_men_09_hoodie.png": {
+    "caption": "retain the clothe features. A dark chocolate brown sleeveless hoodie in cotton fleece, a drawstring hood, a kangaroo front pocket, wide armholes with no sleeves, and a straight hem ending at the hip.",
+    "hem": "hip"
+  },
+  "ds_men_10_joggers.png": {
+    "caption": "retain the clothe features. Olive green cotton fleece joggers with an elasticated drawstring waistband, side pockets, a relaxed tapered leg, and ribbed elasticated cuffs ending at the ankle.",
+    "hem": "ankle"
+  },
+  "ds_women_01_kurti.png": {
+    "caption": "retain the clothe features. A maroon short kurta with white embroidery, a round band collar with a notched placket edged in white floral embroidery, scattered white leaf motifs, three-quarter sleeves with white embroidered scalloped cuffs, and a straight thigh-length hem.",
+    "hem": "thigh"
+  },
+  "ds_women_02_kurti.png": {
+    "caption": "retain the clothe features. A black tunic kurta in cotton with white floral embroidery around the round neckline and buttoned placket, a white embroidered border along the hem and the three-quarter sleeve cuffs, and a straight thigh-length hem.",
+    "hem": "thigh"
+  },
+  "ds_women_03_jacket.png": {
+    "caption": "retain the clothe features. A taupe-brown teddy fleece jacket in thick curly faux shearling, a spread collar, a front zip worn closed, long sleeves with plain cuffs, and a boxy cropped fit ending above the hip.",
+    "hem": "cropped"
+  },
+  "ds_women_04_coat.png": {
+    "caption": "retain the clothe features. A light oatmeal-beige double-breasted wool coat with a notched lapel, six dark buttons worn buttoned closed with no inner top visible, welt side pockets, long sleeves, and a straight hem ending below the knee.",
+    "hem": "knee"
+  },
+  "ds_women_05_jacket.png": {
+    "caption": "retain the clothe features. A light powder-blue fleece overshirt jacket with a pointed collar, a full-length black front zip worn closed, a chest patch pocket with small black script embroidery above it, long sleeves with ribbed cuffs, and a straight hem ending at the hip.",
+    "hem": "hip"
+  },
+  "ds_women_06_trousers.png": {
+    "caption": "retain the clothe features. Light stone-beige wide-leg trousers in smooth suiting fabric, a high waistband with belt loops and a single button, double front pleats, pressed centre creases, and straight full-length legs ending at the ankle.",
+    "hem": "ankle"
+  },
+  "ds_women_07_palazzo.png": {
+    "caption": "retain the clothe features. Dusty pink wide-leg palazzo trousers in linen, an elasticated high waist, side pockets, tone-on-tone floral sprig embroidery around the lower legs, and full-length legs ending at the ankle.",
+    "hem": "ankle"
+  },
+  "ds_women_08_dress.png": {
+    "caption": "retain the clothe features. A black midi dress with white polka dots, a smocked shirred square-neck bodice with thin straps, a fitted waist and a flowing A-line skirt ending at mid-calf, worn with a matching cropped short-sleeve bolero jacket in the same black polka-dot fabric with a wide open collar.",
+    "hem": "midi"
+  },
+  "ds_women_09_shalwar.png": {
+    "caption": "retain the clothe features. Sage green shalwar trousers in raw silk, an elasticated gathered waistband, deep pleats at the hips, a loose draped leg narrowing to wide stitched cuffs ending at the ankle.",
+    "hem": "ankle"
+  },
+  "ds_women_10_dress.png": {
+    "caption": "retain the clothe features. A dusty rose sleeveless midi dress with a V-neckline, wide shoulder straps, a fitted darted bodice with a seamed waist, and a flared A-line skirt ending at mid-calf, in plain smooth fabric.",
+    "hem": "midi"
+  },
+  "ds_women_11_balloon.png": {
+    "caption": "retain the clothe features. Deep burgundy balloon trousers in soft crepe, a high gathered waistband, very full voluminous legs, and gathered cuffs ending at the ankle.",
+    "hem": "ankle"
+  },
+  "ds_women_12_wideleg.png": {
+    "caption": "retain the clothe features. Deep burgundy wide-leg trousers in flowing suiting fabric, a high waistband, front pleats, and very wide full-length legs ending at the ankle.",
+    "hem": "ankle"
+  },
+  "ds_women_13_blouse.png": {
+    "caption": "retain the clothe features. A burgundy sheer chiffon blouse with an all-over gold floral print, a square neckline edged in gold lace trim with a tasselled tie at the centre, an empire waist seam with a gathered peplum, long voluminous bishop sleeves with narrow gold-trimmed cuffs, and a gold lace hem ending at the hip.",
+    "hem": "hip"
+  },
+  "ds_women_14_shorts.png": {
+    "caption": "retain the clothe features. Classic washed-blue denim shorts with a relaxed wide leg, a high waistband with belt loops, two front pockets, a button closure, and a straight hem ending at the knee.",
+    "hem": "knee"
+  },
+  "ds_women_15_shalwar.png": {
+    "caption": "retain the clothe features. Deep purple patiala shalwar trousers in silk with small gold embroidered motifs all over, a wide gold embroidered waistband, very full gathered legs, and gold embroidered cuffs ending at the ankle.",
+    "hem": "ankle"
+  },
+  "ds_women_16_skirt.png": {
+    "caption": "retain the clothe features. A dusty rose full flared lehenga skirt in silk with gold floral embroidery all over, a gathered high waistband, and a heavily embroidered gold border at the full-length hem ending at the ankle.",
+    "hem": "ankle"
+  },
+  "ds_women_17_trousers.png": {
+    "caption": "retain the clothe features. Olive green cotton twill cargo trousers with a button waistband, belt loops, large flap cargo pockets on the thighs, a relaxed wide straight leg, and full-length legs ending at the ankle.",
+    "hem": "ankle"
+  },
+  "ds_women_18_wideleg.png": {
+    "caption": "retain the clothe features. Pale beige wide-leg trousers in smooth suiting fabric, a high waistband with belt loops and a single dark button, double front pleats, pressed centre creases, and straight full-length legs ending at the ankle.",
+    "hem": "ankle"
+  }
+}

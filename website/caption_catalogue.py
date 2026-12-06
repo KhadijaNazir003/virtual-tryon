@@ -29,8 +29,8 @@ models_vol = modal.Volume.from_name("tryon-captioner-models", create_if_missing=
 
 image = (
     modal.Image.debian_slim(python_version="3.11")
-    .pip_install("torch==2.5.1", "torchvision==0.20.1", index_url="https://download.pytorch.org/whl/cu124")
-    .pip_install("transformers>=4.49,<5", "accelerate", "qwen-vl-utils[decord]", "pillow", "huggingface_hub[hf_transfer]")
+    .pip_install("torch==2.5.1", "torchvision==0.20.1", "transformers==4.51.3", "accelerate",
+                 "qwen-vl-utils", "pillow", "huggingface_hub[hf_transfer]")
     .env({"HF_HUB_ENABLE_HF_TRANSFER": "1", "HF_HOME": MODELS_DIR})
 )
 
@@ -44,6 +44,9 @@ Answer with a single JSON object and nothing else:
   "closure": "closed" | "open"
 }
 Rules: describe the garment only, never a person, background or photo. No opinions or adjectives like beautiful.
+ALWAYS end the caption with the garment's length on the body in words, e.g. "ending at the hip", "a flared skirt ending at mid-calf",
+"full-length legs to the ankle". Trousers, jeans, palazzo, shalwar and joggers end at the ankle (hem = "ankle"); shorts end at the thigh or knee.
+For a dress, say where the skirt ends (knee / mid-calf / ankle). For a top, say whether it ends at the hip, the waist or above (cropped).
 hem = where the garment's bottom edge lands on a body: cropped (above the waist), waist, hip (regular top), thigh (long top / kurti / shorts),
 knee, midi (mid-calf), ankle (full-length trousers or maxi dress). target: wide_bottom for palazzo/shalwar/wide-leg trousers, bottom for other
 trousers/jeans/skirts/shorts, dress for dresses, top for everything worn on the upper body including coats and jackets.
