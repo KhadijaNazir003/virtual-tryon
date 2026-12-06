@@ -1,5 +1,5 @@
 """
-Catalogue seed: imports the garment datasets from D:\\fyp into the site.
+Catalogue seed: imports the garment datasets from D:\\fyp\\dataset into the site.
 
 - Originals are copied to static/garments/ (these full-quality files go to the
   try-on model).
@@ -13,7 +13,7 @@ import os
 
 from PIL import Image
 
-DATASET_ROOT = r"D:\fyp"
+DATASET_ROOT = r"D:\fyp\dataset"
 
 TYPE_LABELS = {
     "tshirt": "T-shirt", "longsleeve": "Long-sleeve", "shirt": "Shirt", "blouse": "Blouse",
@@ -21,6 +21,7 @@ TYPE_LABELS = {
     "jacket": "Jacket", "puffer": "Puffer jacket", "coat": "Coat",
     "jeans": "Jeans", "trousers": "Trousers", "palazzo": "Palazzo pants", "shalwar": "Shalwar",
     "joggers": "Joggers", "shorts": "Shorts", "skirt": "Skirt",
+    "balloon": "Balloon pants", "wideleg": "Wide-leg trousers",
     "dress": "Dress", "other": "Other",
 }
 
@@ -70,6 +71,23 @@ DATASET = [
      "Chocolate", "#4B2A22", "Cotton fleece", "Sleeveless hoodie with drawstrings."),
     ("garments_male", "trouser.png", "Cuffed Joggers", "bottom", "joggers", "men",
      "Olive", "#74704F", "Cotton fleece", "Drawstring joggers with cuffed ankles."),
+    # ---- garments_female, added 2026-12-06 (new rows go at the end so existing image names stay the same) ----
+    ("garments_female", "Burgundy Balloon Pants-6.png", "Burgundy Balloon Pants", "bottom", "balloon", "women",
+     "Burgundy", "#7A1F2B", "Crepe", "Voluminous burgundy balloon pants with a high gathered waist and cuffed ankles."),
+    ("garments_female", "Burgundy Wide-Leg Trousers-1.png", "Burgundy Wide-Leg Trousers", "bottom", "wideleg", "women",
+     "Burgundy", "#5C1A26", "Suiting fabric", "High-waisted burgundy trousers with front pleats and a flowing wide leg."),
+    ("garments_female", "Burgundy_top.png", "Burgundy Floral Peplum Top", "top", "blouse", "women",
+     "Burgundy", "#7B1E2E", "Printed chiffon", "Square-neck peplum top with a gold floral print, balloon sleeves and a tasselled tie."),
+    ("garments_female", "Classic Blue Denim Knee-Length Jorts-4.png", "Denim Knee-Length Jorts", "bottom", "shorts", "women",
+     "Mid blue", "#5B7896", "Denim", "Classic washed-blue denim shorts with a relaxed knee-length leg."),
+    ("garments_female", "Embroidered Purple Pleated Pants-2.png", "Embroidered Purple Pleated Pants", "bottom", "shalwar", "women",
+     "Purple", "#4B1E4F", "Silk blend", "Deep purple pleated pants with gold motifs and embroidered waistband and cuffs."),
+    ("garments_female", "Mauve Embroidered Palazzo Skirt-3.png", "Mauve Embroidered Palazzo Skirt", "bottom", "skirt", "women",
+     "Mauve", "#C98A93", "Silk blend", "Full-length flared mauve skirt with gold embroidery and a heavily worked hem."),
+    ("garments_female", "Olive Green Utility Cargo Pants-5.png", "Olive Utility Cargo Pants", "bottom", "trousers", "women",
+     "Olive", "#5E6B3A", "Cotton twill", "Relaxed olive cargo pants with side pockets and a straight wide leg."),
+    ("garments_female", "trousers.png", "Beige Pleated Wide-Leg Trousers", "bottom", "wideleg", "women",
+     "Beige", "#D9D2C0", "Suiting fabric", "Tailored beige trousers with double front pleats and a wide straight leg."),
 ]
 
 

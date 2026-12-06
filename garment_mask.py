@@ -92,13 +92,17 @@ def garment_anchors(sil, target):
                 hem=((x0 + x1) / 2, y1))
 
 
-def warp_silhouette(sil, anchors, k, target, H, W):
+HEM_HINTS = {"cropped": -0.35, "waist": -0.2, "hip": 0.0, "thigh": 0.35, "knee": 0.60, "midi": 0.82, "ankle": 1.0}   # fraction hip -> ankle (negative = above the hip)
+
+
+def warp_silhouette(sil, anchors, k, target, H, W, hem="auto"):
     """Piecewise-affine warp of the garment silhouette onto the body keypoints. Returns HxW uint8."""
     sh_w = float(np.linalg.norm(k["l_sh"] - k["r_sh"]))
     hip_mid = (k["l_hip"] + k["r_hip"]) / 2
     if target in ("bottom", "wide_bottom"):
         ank_mid = (k["l_ank"] + k["r_ank"]) / 2
         hem_y = ank_mid[1] - 0.02 * H
+        LAST_STATS["body_hem_y"] = float(hem_y)
         waist_pad = 0.18 * sh_w
         src = np.float32([anchors["waist_l"], anchors["waist_r"], anchors["hem_l"], anchors["hem_r"]])
         dst = np.float32([[k["r_hip"][0] - waist_pad, hip_mid[1] - 0.12 * sh_w],
@@ -124,7 +128,10 @@ def warp_silhouette(sil, anchors, k, target, H, W):
     ank_y = (k["l_ank"][1] + k["r_ank"][1]) / 2
     # tops are capped just below the knee; a dress may run to the ankle (midi / maxi)
     low_cap = ank_y - 0.02 * H if target == "dress" else knee_y + 0.35 * (ank_y - knee_y)
-    hem_y = float(np.clip(hem_y, hip_mid[1] * 0.98, min(H - 1, low_cap)))
+    hem_y = float(np.clip(hem_y, hip_mid[1] - 0.3 * (ank_y - hip_mid[1]), min(H - 1, low_cap)))   # cropped tops may end above the hip
+    if hem in HEM_HINTS:   # explicit length from SKU data overrides the flat-lay estimate
+        hem_y = float(hip_mid[1] + HEM_HINTS[hem] * (ank_y - hip_mid[1]))
+    LAST_STATS["body_hem_y"] = float(hem_y)   # body hem, independent of how far the sleeves hang
     dst = np.float32([[k["r_sh"][0] - sh_pad, k["r_sh"][1]], [k["l_sh"][0] + sh_pad, k["l_sh"][1]],
                       [(k["l_sh"][0] + k["r_sh"][0]) / 2, hem_y]])
     M = cv2.getAffineTransform(src, dst)
@@ -203,11 +210,16 @@ REMOVE_LABELS = {"top": (4, 7, 17), "long_top": (4, 7, 17), "dress": (4, 5, 6, 7
                  "bottom": (5, 6), "wide_bottom": (5, 6)}
 
 
-def build_mask(person_rgb, garment_bgra, target="top", seg=None, grow_frac=0.14, blur=16, fill_below_hem=True,
-               mode="garment"):
+def build_mask(person_rgb, garment_bgra, target="top", seg=None, grow_frac=0.10, blur=10, fill_below_hem=True,
+               mode="garment", hem="auto", top_row=-1):
     """
     mode = "garment"   : mask for the new garment (default)
     mode = "below_hem" : only the old garment BELOW the new garment's hem (for a second, lower-body pass)
+    top_row : for BOTTOM targets only. Row of the upper garment's hem: nothing above it is repainted (so the
+              top stays layered over the new bottom) and any old clothing below it (old trousers, the remnant of a
+              long kurta/dress) is added to the repaint area. -1 = detect automatically from the photo
+              (hem of the upper-clothes label, else the hip line); >= 0 = use that row (e.g. the hem_y the
+              top pass reported in an outfit chain).
     """
     """
     person_rgb : HxWx3 uint8 RGB
@@ -216,6 +228,7 @@ def build_mask(person_rgb, garment_bgra, target="top", seg=None, grow_frac=0.14,
     returns (mask float32 HxW in [0,1], debug_rgb uint8)
     """
     H, W = person_rgb.shape[:2]
+    LAST_STATS.clear()
     k = pose_keypoints(person_rgb)
     sil = garment_alpha(garment_bgra)
     if sil.mean() < 0.02:
@@ -229,7 +242,7 @@ def build_mask(person_rgb, garment_bgra, target="top", seg=None, grow_frac=0.14,
         hem_y = H
     else:
         anchors = garment_anchors(sil, target)
-        m = warp_silhouette(sil, anchors, k, target, H, W)
+        m = warp_silhouette(sil, anchors, k, target, H, W, hem)
         sh_w = float(np.linalg.norm(k["l_sh"] - k["r_sh"]))
         torso_h = float(np.linalg.norm((k["l_hip"] + k["r_hip"]) / 2 - (k["l_sh"] + k["r_sh"]) / 2))
         turn = _turn_amount(k, sh_w, torso_h)
@@ -237,14 +250,19 @@ def build_mask(person_rgb, garment_bgra, target="top", seg=None, grow_frac=0.14,
         m = cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * grow + 1, 2 * grow + 1)))
         ys = np.where(m.any(1))[0]
         hem_y = int(ys.max()) if len(ys) else H
+        # the mask's lowest row may be a sleeve cuff, not the hem (long sleeves on a cropped top):
+        # use the body hem from the warp (+ grow) so "below the hem" means below the garment's body
+        if "body_hem_y" in LAST_STATS:
+            hem_y = int(min(hem_y, LAST_STATS["body_hem_y"] + grow))
         if seg is not None:
             old = np.isin(seg, REMOVE_LABELS[target]).astype(np.uint8)
             # grow the old-garment region so its hem and cuff edges fall fully inside the repaint area
             og = max(3, int(0.035 * H))
             old = cv2.dilate(old, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * og + 1, 2 * og + 1)))
             if mode == "below_hem":
-                # start slightly below the new hem so the model sees the new garment's edge as finished
-                top_y = min(H - 1, hem_y + int(0.03 * H))
+                # start slightly below the new hem so the model sees the new garment's edge as finished;
+                # an explicit top_row (measured on the painted image) overrides the mask-derived hem
+                top_y = min(H - 1, int(top_row) if top_row >= 0 else hem_y + int(0.03 * H))
                 below = np.zeros((H, W), np.uint8); below[top_y:, :] = 1
                 target_below = (old & below).astype(np.uint8)
                 if target_below.mean() > 0.01:
@@ -275,7 +293,22 @@ def build_mask(person_rgb, garment_bgra, target="top", seg=None, grow_frac=0.14,
                 dbg = person_rgb.astype(np.float32); a = (0.6 * m)[..., None]
                 dbg = dbg * (1 - a) + np.array([220, 30, 30], np.float32) * a
                 return m, np.clip(dbg, 0, 255).astype(np.uint8)
-            if fill_below_hem:
+            if target in ("bottom", "wide_bottom"):
+                # ---- bottom under an existing (or just-painted) top: layer order = top over bottom
+                if top_row < 0:
+                    upper = np.where((seg == 4).any(1))[0]          # upper-clothes label rows
+                    hip_y = (k["l_hip"][1] + k["r_hip"][1]) / 2
+                    top_row = int(upper.max() - 0.01 * H) if len(upper) and upper.max() > hip_y * 0.9 else int(hip_y)
+                top_row = int(np.clip(top_row, 0, H - 1))
+                below = np.zeros((H, W), np.uint8); below[top_row:, :] = 1
+                # old trousers/skirt + any other clothing left below the top's hem (long kurta / dress remnant)
+                any_cloth = np.isin(seg, (4, 5, 6, 7, 8, 17)).astype(np.uint8)
+                any_cloth = cv2.dilate(any_cloth, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * og + 1, 2 * og + 1)))
+                m = np.maximum(m, old)
+                m = np.maximum(m, any_cloth & below)
+                m[:top_row, :] = 0                                  # hard edge: the top is never touched
+                LAST_STATS["top_row"] = int(top_row)
+            elif fill_below_hem:
                 # the whole old garment is repainted: above the new hem it becomes the new garment,
                 # below it the model continues whatever is around it (trousers, skin) per the prompt
                 m = np.maximum(m, old)
@@ -288,6 +321,8 @@ def build_mask(person_rgb, garment_bgra, target="top", seg=None, grow_frac=0.14,
     if blur > 0:
         m = cv2.GaussianBlur(m, (0, 0), blur)
         m[prot == 1] = 0
+    if target in ("bottom", "wide_bottom") and seg is not None and k is not None and top_row >= 0:
+        m[:top_row, :] = 0                                          # re-apply after blur
     m = np.clip(m, 0, 1)
     frac = float((m > 0.5).mean())
     sil_frac = float(sil.mean())

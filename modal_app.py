@@ -142,10 +142,9 @@ def load_workflow() -> dict:
         "class_type": "TryOnMask",
         "_meta": {"title": "Try-On Mask (auto)"},
     }
-    # Our node already grows + feathers the mask, so bypass Grow Mask With Blur (node 80):
-    # feed the mask straight into Convert Mask to Image (node 85). Node 80 is left in place
-    # (unused) so a manual-mask request can re-point to it.
-    wf["85"]["inputs"]["mask"] = [NODE_SEG, 0]
+    # Same path as the GUI: TryOnMask -> Grow Mask With Blur (node 80, expand 40 / blur 20) -> MaskToImage (85)
+    wf["80"]["inputs"]["mask"] = [NODE_SEG, 0]
+    wf["85"]["inputs"]["mask"] = ["80", 0]
     # UI-only previews
     for nid in ("83", "92", "93"):
         wf.pop(nid, None)
@@ -254,11 +253,14 @@ class ComfyServer:
             garment: UploadFile = File(...),
             prompt: str = Form("retain the clothe features. A person wearing the garment."),
             seed: int | None = Form(None),
-            steps: int = Form(20),
+            steps: int = Form(12),
             target: str = Form("top", description="top | long_top | dress | bottom | wide_bottom"),
-            guidance: float = Form(40.0),
-            turbo: bool = Form(False, description="enable the FLUX.1-Turbo LoRA (faster, weaker reference fidelity)"),
+            guidance: float = Form(30.0),
+            turbo: bool = Form(True, description="FLUX.1-Turbo LoRA (on = GUI settings: 12 steps, guidance 30)"),
             fill_below_hem: bool = Form(False, description="single-pass: repaint old garment below the new hem too (prefer /tryon/twopass)"),
+            hem: str = Form("auto", description="garment length from SKU data: auto | hip | thigh | knee | midi | ankle"),
+            grow_percent: int = Form(10, description="mask dilation as % of shoulder width (10 = tight, 14+ = loose)"),
+            blur: int = Form(10, description="mask edge feather in px"),
         ):
             job = uuid.uuid4().hex[:8]
             person_bytes = await person.read()
@@ -288,6 +290,9 @@ class ComfyServer:
                 else:
                     wf[NODE_SEG]["inputs"]["target"] = target
                     wf[NODE_SEG]["inputs"]["fill_below_hem"] = bool(fill_below_hem)
+                    wf[NODE_SEG]["inputs"]["hem"] = hem
+                    wf[NODE_SEG]["inputs"]["grow_percent"] = grow_percent
+                    wf[NODE_SEG]["inputs"]["blur"] = blur
                 wf[NODE_SAVE]["inputs"]["filename_prefix"] = f"tryon_{job}"
 
                 r = await client.post(f"{base}/prompt", json={"prompt": wf, "client_id": job})
@@ -349,7 +354,8 @@ class ComfyServer:
 
         def _stats_headers(prefix, s):
             return {f"X-{prefix}-Pose": str(s.get("pose")), f"X-{prefix}-Turn": f"{s.get('turn', -1):.2f}",
-                    f"X-{prefix}-Mask": f"{s.get('mask', -1):.3f}", f"X-{prefix}-OldBelowHem": f"{s.get('old_below_hem', -1):.3f}"}
+                    f"X-{prefix}-Mask": f"{s.get('mask', -1):.3f}", f"X-{prefix}-OldBelowHem": f"{s.get('old_below_hem', -1):.3f}",
+                    f"X-{prefix}-HemY": str(s.get("hem_y", -1)), f"X-{prefix}-TopRow": str(s.get("top_row", -1))}
 
         @web.get("/output/{prefix}")
         async def output_by_prefix(prefix: str):
@@ -365,6 +371,9 @@ class ComfyServer:
             person: UploadFile = File(...),
             garment: UploadFile = File(...),
             target: str = Form("top"),
+            hem: str = Form("auto"),
+            grow_percent: int = Form(10),
+            blur: int = Form(10),
         ):
             """Run only the mask node on the server and return the debug overlay (red = repaint, blue = protected)."""
             job = uuid.uuid4().hex[:8]
@@ -374,7 +383,8 @@ class ComfyServer:
                 wf = {
                     "1": {"inputs": {"image": p}, "class_type": "LoadImage"},
                     "2": {"inputs": {"image": g}, "class_type": "LoadImage"},
-                    "3": {"inputs": {"image": ["1", 0], "garment": ["2", 0], "target": target, "fill_below_hem": False,
+                    "3": {"inputs": {"image": ["1", 0], "garment": ["2", 0], "target": target, "fill_below_hem": False, "hem": hem,
+                                     "grow_percent": grow_percent, "blur": blur,
                                      "stats_tag": f"maskdbg_{job}"}, "class_type": "TryOnMask"},
                     "4": {"inputs": {"images": ["3", 1], "filename_prefix": f"maskdbg_{job}"}, "class_type": "SaveImage"},
                 }
@@ -421,13 +431,17 @@ class ComfyServer:
             garment: UploadFile = File(...),
             prompt: str = Form(...),
             seed: int | None = Form(None),
-            steps: int = Form(20),
+            steps: int = Form(12),
             target: str = Form("top"),
-            guidance: float = Form(40.0),
+            guidance: float = Form(30.0),
+            turbo: bool = Form(True),
             lower_prompt: str = Form("plain loose trousers from the waist down to the ankle, same fabric and colour as the trousers visible at the bottom; no tunic, no kurta, no overgarment; bare forearms"),
             return_pass1: bool = Form(False, description="return pass-1 | final side by side (debug)"),
             auto: str = Form("auto", description="auto = run pass 2 only if old garment remains below the new hem; always; never"),
             min_below_hem: float = Form(0.01, description="fraction of image of old garment below hem that triggers pass 2"),
+            hem: str = Form("auto", description="garment length from SKU data: auto | hip | thigh | knee | midi | ankle"),
+            grow_percent: int = Form(10, description="mask dilation as % of shoulder width (10 = tight, 14+ = loose)"),
+            blur: int = Form(10, description="mask edge feather in px"),
         ):
             """One call for any top/dress. Pass 1 = new garment. Pass 2 (only when needed, decided from the
             mask stats) = repaint old garment left below the new hem as the existing lower clothing.
@@ -450,10 +464,13 @@ class ComfyServer:
                 wf[NODE_SAMPLER]["inputs"]["seed"] = seed
                 wf[NODE_SAMPLER]["inputs"]["steps"] = steps
                 wf["71"]["inputs"]["guidance"] = guidance
-                wf["88"]["inputs"]["lora_1"]["on"] = False
+                wf["88"]["inputs"]["lora_1"]["on"] = bool(turbo)
                 wf[NODE_SEG]["inputs"]["target"] = target
                 wf[NODE_SEG]["inputs"]["fill_below_hem"] = False
                 wf[NODE_SEG]["inputs"]["mode"] = "garment"
+                wf[NODE_SEG]["inputs"]["hem"] = hem
+                wf[NODE_SEG]["inputs"]["grow_percent"] = grow_percent
+                wf[NODE_SEG]["inputs"]["blur"] = blur
                 wf[NODE_SEG]["inputs"]["stats_tag"] = f"tryon_{job}_p1"
                 wf[NODE_SAVE]["inputs"]["filename_prefix"] = f"tryon_{job}_p1"
                 img1 = await _run_pass(client, wf, job + "a")
@@ -489,7 +506,7 @@ class ComfyServer:
                 wf2[NODE_SAMPLER]["inputs"]["seed"] = seed
                 wf2[NODE_SAMPLER]["inputs"]["steps"] = steps
                 wf2["71"]["inputs"]["guidance"] = guidance
-                wf2["88"]["inputs"]["lora_1"]["on"] = False
+                wf2["88"]["inputs"]["lora_1"]["on"] = bool(turbo)
                 wf2[NODE_SAVE]["inputs"]["filename_prefix"] = f"tryon_{job}_p2"
                 img2 = await _run_pass(client, wf2, job + "b")
                 st2 = await _stats(client, f"tryon_{job}_p2")
@@ -505,6 +522,160 @@ class ComfyServer:
                 return Response(content=buf.getvalue(), media_type="image/png", headers=hdr)
             return Response(content=img2, media_type="image/png", headers=hdr)
 
+        def _painted_hem_row(garment_png: bytes, after_png: bytes, mask_hem_y: int) -> int:
+            """Lowest row (torso centre band) of the stage-1 image that is still coloured like the new garment,
+            in the stage-1 image's own coordinates. The mask hem can run lower than the garment the model
+            actually painted (cropped jacket on a waist/hip mask); whatever sits between the two is old garment
+            and must be handled by the next passes. Returns -1 when the garment colour cannot be told apart."""
+            import numpy as np
+            g = np.asarray(Image.open(io.BytesIO(garment_png)).convert("RGB")).astype(np.int16)
+            bg = np.median(np.concatenate([g[0], g[-1], g[:, 0], g[:, -1]]), axis=0)
+            gm = np.abs(g - bg).sum(2) > 40                                   # garment pixels of the flat-lay
+            if gm.sum() < 500:
+                return -1
+            px = g[gm]
+            med = np.median(px, 0)
+            tol = max(60.0, 2.0 * float(np.median(np.abs(px - med).sum(1))))   # garment's own colour spread
+            a = np.asarray(Image.open(io.BytesIO(after_png)).convert("RGB")).astype(np.int16)
+            H, W = a.shape[:2]
+            x0, x1 = int(W * 0.35), int(W * 0.65)
+            limit = min(H, int(mask_hem_y) + int(0.06 * H)) if mask_hem_y > 0 else H
+            like = (np.abs(a[:limit, x0:x1] - med).sum(2) < tol).mean(1)       # per-row garment-likeness
+            rows = np.where(like > 0.35)[0]
+            if len(rows) == 0:
+                return -1
+            last = rows[0]
+            for r in rows[1:]:                                                # stop at the first real gap
+                if r - last > int(0.03 * H):
+                    break
+                last = r
+            return int(last)
+
+        @web.post("/tryon/outfit")
+        async def tryon_outfit(
+            person: UploadFile = File(...),
+            top: UploadFile | None = File(None, description="upper garment photo (optional)"),
+            bottom: UploadFile | None = File(None, description="lower garment photo (optional)"),
+            top_prompt: str = Form("", description="caption of the top (SKU data)"),
+            bottom_prompt: str = Form("", description="caption of the bottom (SKU data)"),
+            top_target: str = Form("top", description="top | long_top | dress"),
+            bottom_target: str = Form("bottom", description="bottom | wide_bottom"),
+            top_hem: str = Form("auto", description="auto | hip | thigh | knee | midi | ankle"),
+            seed: int | None = Form(None),
+            steps: int = Form(12),
+            guidance: float = Form(30.0),
+            turbo: bool = Form(True),
+            grow_percent: int = Form(10),
+            blur: int = Form(10),
+            lower_prompt: str = Form("plain loose trousers from the waist down to the ankle, same fabric and colour as the trousers visible at the bottom; no tunic, no kurta, no overgarment; bare forearms"),
+            min_below_hem: float = Form(0.01),
+            return_stages: bool = Form(False, description="side-by-side sheet of every stage (debug)"),
+        ):
+            """Change the upper garment, the lower garment, or both, with no per-person input.
+            top only   -> top pass, then (only if old garment remains below its hem) the usual below-hem repaint
+            bottom only-> one pass; nothing above the existing top's hem is touched, so the top stays layered over it
+            both       -> top pass (no below-hem repaint), then the bottom pass on that image with the top's hem
+                          as a hard upper edge: the chosen bottom replaces whatever was left below the new top."""
+            if top is None and bottom is None:
+                raise HTTPException(400, "send at least one of: top, bottom")
+            job = uuid.uuid4().hex[:8]
+            person_bytes = await person.read()
+            top_bytes = await top.read() if top else b""
+            bottom_bytes = await bottom.read() if bottom else b""
+            if seed is None:
+                import hashlib
+                seed = int.from_bytes(hashlib.sha256(person_bytes + top_bytes + bottom_bytes
+                                                     + top_prompt.encode() + bottom_prompt.encode()).digest()[:6], "big")
+
+            def _base(p_name, g_name, prompt_text, target, mode, tag, hem="auto", top_row=-1):
+                wf = deepcopy(workflow)
+                wf[NODE_PERSON]["inputs"]["image"] = p_name
+                wf[NODE_GARMENT]["inputs"]["image"] = g_name
+                wf[NODE_PROMPT]["inputs"]["text"] = prompt_text
+                wf[NODE_SAMPLER]["inputs"]["seed"] = seed
+                wf[NODE_SAMPLER]["inputs"]["steps"] = steps
+                wf["71"]["inputs"]["guidance"] = guidance
+                wf["88"]["inputs"]["lora_1"]["on"] = bool(turbo)
+                wf[NODE_SEG]["inputs"].update(dict(target=target, fill_below_hem=False, mode=mode, hem=hem,
+                                                   grow_percent=grow_percent, blur=blur, top_row=int(top_row),
+                                                   stats_tag=tag))
+                wf[NODE_SAVE]["inputs"]["filename_prefix"] = tag
+                return wf
+
+            stages, stats, hdr = [], {}, {"X-Seed": str(seed)}
+            async with httpx.AsyncClient(timeout=120) as client:
+                p_name = await upload(client, person_bytes, f"{job}_person.png")
+                cur_name, cur_img = p_name, person_bytes
+                top_row = -1
+
+                # ---- stage 1: top
+                if top is not None:
+                    t_name = await upload(client, top_bytes, f"{job}_top.png")
+                    tag = f"outfit_{job}_top"
+                    wf = _base(p_name, t_name, top_prompt or "retain the clothe features. A person wearing the garment.",
+                               top_target, "garment", tag, hem=top_hem)
+                    cur_img = await _run_pass(client, wf, job + "t")
+                    stats["Top"] = await _stats(client, tag)
+                    stages.append(cur_img)
+                    cur_name = await upload(client, cur_img, f"{job}_after_top.png")
+                    # where the painted top actually ends (not where its mask ended)
+                    # stats are in ORIGINAL-photo rows; stage images are the resized canvas -> convert
+                    H_orig = Image.open(io.BytesIO(person_bytes)).height
+                    H_img = Image.open(io.BytesIO(cur_img)).height
+                    scale = H_img / float(H_orig)
+                    mask_hem = int(stats["Top"].get("hem_y", -1))                 # original rows
+                    painted = _painted_hem_row(top_bytes, cur_img, int(mask_hem * scale))   # stage-image rows
+                    top_row = painted if painted >= 0 else int(mask_hem * scale)  # stage-image rows
+                    hdr["X-Top-PaintedHem"] = str(painted)
+
+                # ---- stage 2 (top only or both): old garment left below the new hem -> below-hem repaint,
+                # mask from the ORIGINAL photo's labels (the method that removes the old garment cleanly)
+                if top is not None and (stats["Top"].get("old_below_hem", 0.0) > min_below_hem or top_row < mask_hem * scale - 0.03 * H_img):
+                    tag = f"outfit_{job}_lower"
+                    blank = io.BytesIO(); Image.new("RGB", (768, 1024), (245, 245, 245)).save(blank, format="PNG")
+                    blank_name = await upload(client, blank.getvalue(), f"{job}_blank.png")
+                    # the mask node reads the ORIGINAL photo here -> original rows
+                    wf = _base(cur_name, blank_name, "retain the clothe features. " + lower_prompt, top_target, "below_hem", tag,
+                               top_row=int((top_row + 0.01 * H_img) / scale))
+                    wf["202"] = {"inputs": {"image": t_name}, "class_type": "LoadImage", "_meta": {"title": "Garment (mask only)"}}
+                    wf[NODE_SEG]["inputs"]["garment"] = ["202", 0]
+                    wf["201"] = {"inputs": {"image": p_name}, "class_type": "LoadImage", "_meta": {"title": "Original person"}}
+                    wf[NODE_SEG]["inputs"]["image"] = ["201", 0]
+                    cur_img = await _run_pass(client, wf, job + "l")
+                    stats["Lower"] = await _stats(client, tag)
+                    stages.append(cur_img)
+                    cur_name = await upload(client, cur_img, f"{job}_after_lower.png")
+                    hdr["X-Outfit"] = "top+lower"
+                elif top is not None:
+                    hdr["X-Outfit"] = "top"
+
+                # ---- stage 3: bottom (on the latest image)
+                if bottom is not None:
+                    b_name = await upload(client, bottom_bytes, f"{job}_bottom.png")
+                    tag = f"outfit_{job}_bottom"
+                    wf = _base(cur_name, b_name, bottom_prompt or "retain the clothe features. A person wearing the garment.",
+                               bottom_target, "garment", tag,
+                               # mask node reads the stage image here -> stage rows; start slightly ABOVE the
+                               # painted hem so the waistband tucks under the top
+                               top_row=(top_row - int(0.01 * H_img)) if top_row >= 0 else -1)
+                    cur_img = await _run_pass(client, wf, job + "b")
+                    stats["Bottom"] = await _stats(client, tag)
+                    stages.append(cur_img)
+                    hdr["X-Outfit"] = "both" if top is not None else "bottom"
+
+            for k_, v in stats.items():
+                hdr.update(_stats_headers(k_, v))
+            if return_stages and len(stages) > 1:
+                ims = [Image.open(io.BytesIO(b)).convert("RGB") for b in stages]
+                h = max(i.height for i in ims)
+                sheet = Image.new("RGB", (sum(i.width for i in ims) + 16 * (len(ims) - 1), h), (255, 255, 255))
+                x = 0
+                for i in ims:
+                    sheet.paste(i, (x, 0)); x += i.width + 16
+                buf = io.BytesIO(); sheet.save(buf, format="PNG")
+                return Response(content=buf.getvalue(), media_type="image/png", headers=hdr)
+            return Response(content=cur_img, media_type="image/png", headers=hdr)
+
         @web.post("/tryon/sync")
         async def tryon_sync(
             person: UploadFile = File(...),
@@ -512,16 +683,17 @@ class ComfyServer:
             mask: UploadFile | None = File(None),
             prompt: str = Form("retain the clothe features. A person wearing the garment."),
             seed: int | None = Form(None),
-            steps: int = Form(20),
+            steps: int = Form(12),
             target: str = Form("top"),
-            guidance: float = Form(40.0),
-            turbo: bool = Form(False),
+            guidance: float = Form(30.0),
+            turbo: bool = Form(True),
             fill_below_hem: bool = Form(False),
+            hem: str = Form("auto"),
             max_wait: int = Form(600),
         ):
             """Convenience: submit and wait (for curl). Prefer /tryon + /result for apps."""
             sub = await tryon(person=person, mask=mask, garment=garment, prompt=prompt, seed=seed, steps=steps,
-                              target=target, guidance=guidance, turbo=turbo, fill_below_hem=fill_below_hem)
+                              target=target, guidance=guidance, turbo=turbo, fill_below_hem=fill_below_hem, hem=hem)
             pid = json.loads(sub.body)["job_id"]
             for _ in range(max_wait):
                 state, payload = await _fetch_result(pid)

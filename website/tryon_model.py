@@ -43,7 +43,7 @@ MODEL_READY = bool(API_URL)
 MODEL_NAME = "FLUX.1 Fill + ACE++ (ComfyUI)" if MODEL_READY else "Not connected"
 
 # website garment_type -> mask-node target (REMOVE_LABELS in garment_mask.py)
-WIDE_BOTTOMS = {"palazzo", "shalwar"}
+WIDE_BOTTOMS = {"palazzo", "shalwar", "balloon", "wideleg", "skirt"}
 # fallback hem by garment_type when the catalogue row has no hem yet
 DEFAULT_HEM = {
     "tshirt": "hip", "longsleeve": "hip", "shirt": "hip", "blouse": "hip", "polo": "hip",
