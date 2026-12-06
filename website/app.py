@@ -19,7 +19,7 @@ import catalogue_seed
 import tryon_model
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-INSTANCE = os.path.join(BASE, "instance")
+INSTANCE = os.environ.get("INSTANCE_DIR") or os.path.join(BASE, "instance")  # set on Modal: a Volume
 DB_PATH = os.path.join(INSTANCE, "tryon.db")
 UPLOADS = os.path.join(INSTANCE, "uploads")      # person photos (private)
 RESULTS = os.path.join(INSTANCE, "results")      # model outputs (private)
@@ -44,6 +44,10 @@ app.config.update(
     SECRET_KEY=os.environ.get("SECRET_KEY") or _secret_key(),
     MAX_CONTENT_LENGTH=12 * 1024 * 1024,  # 12 MB uploads
 )
+if os.environ.get("SPACE_ID"):
+    # On Hugging Face Spaces the site is shown inside an iframe on huggingface.co,
+    # so the login cookie must be allowed in a cross-site frame (HTTPS only).
+    app.config.update(SESSION_COOKIE_SAMESITE="None", SESSION_COOKIE_SECURE=True)
 
 # --------------------------------------------------------------------------- #
 # Database

@@ -51,6 +51,19 @@ Restart the app. The status pill turns green once `TRYON_API_URL` is set. Leave 
 
 **Test without a GPU:** run `.venv\Scripts\python mock_api.py` in a second terminal. It serves the same routes on port 8189 and returns a tinted image. Then set `TRYON_API_URL=http://127.0.0.1:8189`.
 
+## Deploying on Modal (permanent link)
+
+`modal_website.py` runs the website as a second Modal app (`tryon-website`) on a CPU container, in the same workspace as the model app (`tryon-comfy`). Accounts, uploads and results live on the Volume `tryon-website-data`.
+
+```bash
+cd website
+pip install modal                 # already installed if you deploy modal_app.py
+modal secret create tryon-website TRYON_API_URL=https://<workspace>--tryon-comfy-comfyserver-api.modal.run
+modal deploy modal_website.py     # prints https://<workspace>--tryon-website-website.modal.run
+```
+
+Get the exact `TRYON_API_URL` from the output of `modal deploy modal_app.py` (the `ComfyServer.api` line). The model app must be deployed with `modal deploy`, not `modal serve`, so its URL stays up.
+
 ## Garment catalogue
 
 The catalogue was imported from the garment datasets `garments_female` (10 items) and `garments_male` (10 items). Names, categories, colours and descriptions are listed in `DATASET` in `catalogue_seed.py`. The imported images are in this repo, so the datasets themselves are not needed to run the site.
