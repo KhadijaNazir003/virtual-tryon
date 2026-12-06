@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Manage catalogue{% endblock %}
+{% block page %}admin{% endblock %}
+{% block tray %}{% endblock %}
+{% block content %}
+<section class="wrap page">
+  <div class="page-head">
+    <h1>Manage catalogue</h1>
+    <p class="muted">Add real garment photos (for example cloth images from VITON-HD or DressCode). Flat-lay images on a plain white background work best for try-on models.</p>
+  </div>
+
+  <div class="admin-layout">
+    <form method="post" enctype="multipart/form-data" class="card form-section" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <h2 class="h3">Add a garment</h2>
+      <label class="field"><span>Name</span><input name="name" required placeholder="e.g. Striped Linen Shirt"></label>
+      <div class="two-col">
+        <label class="field"><span>Category</span>
+          <select name="category" required data-admin-cat>
+            <option value="top">Top</option><option value="bottom">Bottom</option><option value="dress">Dress</option>
+          </select>
+        </label>
+        <label class="field"><span>Type</span>
+          <select name="garment_type">
+            {% for k, v in type_labels.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}
+          </select>
+        </label>
+      </div>
+      <div class="two-col">
+        <label class="field"><span>For</span>
+          <select name="gender"><option value="women">Women</option><option value="men">Men</option><option value="unisex" selected>Everyone</option></select>
+        </label>
+        <label class="field"><span>Fabric</span><input name="fabric" placeholder="e.g. Cotton"></label>
+      </div>
+      <div class="two-col">
+        <label class="field"><span>Colour name</span><input name="color" placeholder="e.g. Navy"></label>
+        <label class="field"><span>Colour swatch</span><input type="color" name="color_hex" value="#c0785c"></label>
+      </div>
+      <fieldset class="field">
+        <legend>Available sizes</legend>
+        <div class="size-checks" data-sizes="top">
+          {% for s in sizes_top %}<label class="chip-check"><input type="checkbox" name="sizes" value="{{ s }}" checked><span>{{ s }}</span></label>{% endfor %}
+        </div>
+        <div class="size-checks" data-sizes="bottom" hidden>
+          {% for s in sizes_bottom %}<label class="chip-check"><input type="checkbox" name="sizes" value="{{ s }}" checked disabled><span>{{ s }}</span></label>{% endfor %}
+        </div>
+        <div class="size-checks" data-sizes="dress" hidden>
+          {% for s in sizes_dress %}<label class="chip-check"><input type="checkbox" name="sizes" value="{{ s }}" checked disabled><span>{{ s }}</span></label>{% endfor %}
+        </div>
+      </fieldset>
+      <label class="field"><span>Short description</span><textarea name="description" rows="2"></textarea></label>
+      <label class="field"><span>Model caption <small class="muted">(garment only, no person — leave empty to use the description)</small></span>
+        <textarea name="caption" rows="3" placeholder="retain the clothe features. A maroon short kurta with white embroidery, ..."></textarea></label>
+      <label class="field"><span>Length on the body</span>
+        <select name="hem"><option value="">Auto (from the photo)</option>{% for h in hems %}<option value="{{ h }}">{{ h|title }}</option>{% endfor %}</select></label>
+      <label class="field"><span>Garment image</span><input type="file" name="image" accept="image/png,image/jpeg,image/webp" required></label>
+      <button class="btn btn-block" type="submit">Add to catalogue</button>
+    </form>
+
+    <div class="card">
+      <h2 class="h3">All garments ({{ garments|length }})</h2>
+      <ul class="admin-list">
+        {% for g in garments %}
+        <li class="{{ 'inactive' if not g.active }}">
+          <img src="{{ thumb(g.image) }}" alt="">
+          <span class="al-body"><strong>{{ g.name }}</strong><small class="muted">{{ g.category|title }} · {{ type_labels.get(g.garment_type, g.garment_type) }} · {{ g.gender|title }}</small></span>
+          <form method="post" action="{{ url_for('admin_toggle', gid=g.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="link small {{ 'link-muted' if g.active }}">{{ 'Hide' if g.active else 'Show' }}</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+  </div>
+</section>
+{% endblock %}
