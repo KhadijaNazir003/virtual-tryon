@@ -49,6 +49,10 @@
         </div>
       </fieldset>
       <label class="field"><span>Short description</span><textarea name="description" rows="2"></textarea></label>
+      <label class="field"><span>Model caption <small class="muted">(garment only, no person — leave empty to use the description)</small></span>
+        <textarea name="caption" rows="3" placeholder="retain the clothe features. A maroon short kurta with white embroidery, ..."></textarea></label>
+      <label class="field"><span>Length on the body</span>
+        <select name="hem"><option value="">Auto (from the photo)</option>{% for h in hems %}<option value="{{ h }}">{{ h|title }}</option>{% endfor %}</select></label>
       <label class="field"><span>Garment image</span><input type="file" name="image" accept="image/png,image/jpeg,image/webp" required></label>
       <button class="btn btn-block" type="submit">Add to catalogue</button>
     </form>
