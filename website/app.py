@@ -102,6 +102,8 @@ CREATE TABLE {name} (
 """
 CATEGORIES = ("top", "bottom", "dress")
 MODEL_CATEGORY = {"top": "upper_body", "bottom": "lower_body", "dress": "dresses"}
+# garment length on the body, as the try-on model's mask expects it (SKU data)
+HEMS = ("cropped", "waist", "hip", "thigh", "knee", "midi", "ankle")
 
 
 def get_db():
@@ -133,6 +135,12 @@ def init_db():
             DROP TABLE garments;
             ALTER TABLE garments_new RENAME TO garments;""")
     db.executescript(SCHEMA)
+    # SKU data for the try-on model (filled by caption_catalogue.py / apply_captions.py or the Manage page)
+    cols = {r[1] for r in db.execute("PRAGMA table_info(garments)")}
+    for col in ("caption", "hem"):
+        if col not in cols:
+            db.execute(f"ALTER TABLE garments ADD COLUMN {col} TEXT")
+    db.commit()
     cols = {r[1] for r in db.execute("PRAGMA table_info(tryons)")}
     for col, typ in (("dress_id", "INTEGER REFERENCES garments(id) ON DELETE SET NULL"), ("dress_size", "TEXT")):
         if col not in cols:
@@ -262,6 +270,8 @@ def garment_dict(row):
         "type": row["garment_type"], "type_label": catalogue_seed.TYPE_LABELS.get(row["garment_type"], row["garment_type"].title()),
         "gender": row["gender"], "color": row["color"], "color_hex": row["color_hex"],
         "fabric": row["fabric"], "description": row["description"],
+        "caption": row["caption"] if "caption" in row.keys() else None,
+        "hem": row["hem"] if "hem" in row.keys() else None,
         "sizes": [s for s in (row["sizes"] or "").split(",") if s],
         "image": garment_image_url(row["image"]),
     }
@@ -574,18 +584,19 @@ def admin_garments():
             except Exception:  # the original is still shown if the thumbnail fails
                 app.logger.exception("thumbnail failed")
             sizes = ",".join(s for s in request.form.getlist("sizes"))
+            hem = f.get("hem") if f.get("hem") in HEMS else None
             db.execute(
                 "INSERT INTO garments (name, category, garment_type, gender, color, color_hex, fabric,"
-                " description, sizes, image, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                " description, sizes, image, created_at, caption, hem) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (f["name"].strip(), f["category"], f.get("garment_type") or "other", f["gender"],
                  f.get("color", "").strip(), f.get("color_hex") or "#cccccc", f.get("fabric", "").strip(),
-                 f.get("description", "").strip(), sizes, name, _now()))
+                 f.get("description", "").strip(), sizes, name, _now(), f.get("caption", "").strip() or None, hem))
             db.commit()
             flash("Garment added to the catalogue.", "success")
             return redirect(url_for("admin_garments"))
     garments = db.execute("SELECT * FROM garments ORDER BY id DESC").fetchall()
     return render_template("admin.html", garments=garments, type_labels=catalogue_seed.TYPE_LABELS,
-                           sizes_top=SIZES_TOP, sizes_bottom=SIZES_BOTTOM, sizes_dress=SIZES_DRESS)
+                           sizes_top=SIZES_TOP, sizes_bottom=SIZES_BOTTOM, sizes_dress=SIZES_DRESS, hems=HEMS)
 
 
 @app.route("/admin/garments/<int:gid>/toggle", methods=["POST"])
@@ -680,6 +691,8 @@ def api_tryon():
                 "id": row["id"], "name": row["name"],
                 "category": MODEL_CATEGORY[slot],
                 "garment_type": row["garment_type"],
+                "caption": row["caption"] if "caption" in row.keys() else None,
+                "hem": row["hem"] if "hem" in row.keys() else None,
                 "image_path": os.path.join(GARMENT_DIR, row["image"]),
                 "size": request.form.get(f"{slot}_size") or None,
             })
