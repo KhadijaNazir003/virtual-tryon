@@ -8,3 +8,13 @@ __pycache__/
 *.webp
 *.mp4
 .env
+
+.venv/
+__pycache__/
+*.png
+*.jpg
+*.jpeg
+*.webp
+instance/
+captions.json
+!website/static/garments/**
