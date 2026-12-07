@@ -40,16 +40,16 @@
     "hem": "ankle"
   },
   "ds_women_01_kurti.png": {
-    "caption": "retain the clothe features. A maroon short kurta with white embroidery, a round band collar with a notched placket edged in white floral embroidery, scattered white leaf motifs, three-quarter sleeves with white embroidered scalloped cuffs, and a straight thigh-length hem.",
-    "hem": "thigh"
+    "caption": "retain the clothe features. A maroon short kurta with white embroidery, a round band collar with a notched placket edged in white floral embroidery, scattered white leaf motifs, three-quarter sleeves with white embroidered scalloped cuffs, and a straight hip-length hem.",
+    "hem": "hip"
   },
   "ds_women_02_kurti.png": {
     "caption": "retain the clothe features. A black tunic kurta in cotton with white floral embroidery around the round neckline and buttoned placket, a white embroidered border along the hem and the three-quarter sleeve cuffs, and a straight thigh-length hem.",
     "hem": "thigh"
   },
   "ds_women_03_jacket.png": {
-    "caption": "retain the clothe features. A taupe-brown teddy fleece jacket in thick curly faux shearling, a spread collar, a front zip worn closed, long sleeves with plain cuffs, and a boxy cropped fit ending above the hip.",
-    "hem": "cropped"
+    "caption": "retain the clothe features. A taupe-brown teddy fleece jacket in thick curly faux shearling, a spread collar, a front zip worn closed, long sleeves with plain cuffs, and a boxy fit ending at the waist.",
+    "hem": "waist"
   },
   "ds_women_04_coat.png": {
     "caption": "retain the clothe features. A light oatmeal-beige double-breasted wool coat with a notched lapel, six dark buttons worn buttoned closed with no inner top visible, welt side pockets, long sleeves, and a straight hem ending below the knee.",
@@ -89,7 +89,7 @@
   },
   "ds_women_13_blouse.png": {
     "caption": "retain the clothe features. A burgundy sheer chiffon blouse with an all-over gold floral print, a square neckline edged in gold lace trim with a tasselled tie at the centre, an empire waist seam with a gathered peplum, long voluminous bishop sleeves with narrow gold-trimmed cuffs, and a gold lace hem ending at the hip.",
-    "hem": "hip"
+    "hem": "auto"
   },
   "ds_women_14_shorts.png": {
     "caption": "retain the clothe features. Classic washed-blue denim shorts with a relaxed wide leg, a high waistband with belt loops, two front pockets, a button closure, and a straight hem ending at the knee.",

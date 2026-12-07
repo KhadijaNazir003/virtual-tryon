@@ -636,7 +636,7 @@ class ComfyServer:
                     blank_name = await upload(client, blank.getvalue(), f"{job}_blank.png")
                     # the mask node reads the ORIGINAL photo here -> original rows
                     wf = _base(cur_name, blank_name, "retain the clothe features. " + lower_prompt, top_target, "below_hem", tag,
-                               top_row=int((top_row + 0.01 * H_img) / scale))
+                               top_row=-1)
                     wf["202"] = {"inputs": {"image": t_name}, "class_type": "LoadImage", "_meta": {"title": "Garment (mask only)"}}
                     wf[NODE_SEG]["inputs"]["garment"] = ["202", 0]
                     wf["201"] = {"inputs": {"image": p_name}, "class_type": "LoadImage", "_meta": {"title": "Original person"}}
@@ -657,7 +657,7 @@ class ComfyServer:
                                bottom_target, "garment", tag,
                                # mask node reads the stage image here -> stage rows; start slightly ABOVE the
                                # painted hem so the waistband tucks under the top
-                               top_row=(top_row - int(0.01 * H_img)) if top_row >= 0 else -1)
+                               top_row=(top_row - int(0.04 * H_img)) if top_row >= 0 else -1)
                     cur_img = await _run_pass(client, wf, job + "b")
                     stats["Bottom"] = await _stats(client, tag)
                     stages.append(cur_img)

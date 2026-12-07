@@ -1,0 +1,33 @@
+HTTP/1.1 100 Continue
+
+HTTP/1.1 100 Continue
+Alt-Svc: h3=":443"; ma=2592000
+
+HTTP/1.1 303 See Other
+Content-Length: 0
+Date: Mon, 07 Dec 2026 00:35:42 GMT
+Location: https://muhammadumerbaig9922--tryon-comfy-comfyserver-api.us-east.modal.run/tryon/outfit?__modal_attempt_token=eyJhbGciOiJSUzI1NiIsImtpZCI6IjIwMjYtMDgtMDUiLCJ0eXAiOiJ2bmQubW9kYWwuYXR0ZW1wdCtqd3QifQ.eyJleHAiOjE3OTc4MTMxOTIsIm5iZiI6MTc5NjYwMzU5MiwiaWF0IjoxNzk2NjAzNTkyLCJlbnRyeV9pZCI6IjE3OTY2MDM1OTI1NjItMCIsImZ1bmN0aW9uX2lkIjoiZnUteFBGcjZYaXowRWVHcVhZMHI3dHJTNiIsImlucHV0X2lkIjoiaW4tMDFNOTZZUEZWR0FDOTQzNTBHUzc4UzNCVDMiLCJyZXRyeV9jdCI6MCwiZnVuY3Rpb25fY2FsbF9pZCI6ImZjLTAxTTk2WVBGVkQxS1o4SFZEUVBDUUpLOFlRIn0.M4zO_QT9sFX0_F8rhx8IVbjzDSse-1Vv8LqLl4_Hx1x5eHuBV3ffcInCwjsxHyOoPxmn7ooCZ0y59LCxn8KdzopkqoouKXee7hxT9LMFUOMLLxuYBhrmaSqxvT-ZGAIMF1Rt6a7Ue2I7BNoXolPCHvFy73hAiqMtNSwaGXKoTOYcvhKNLQ6aXvEcRNg_bmKATpyiFQby6evhj0Q9nzyM1ASP9ciHJ3TU0ROjB474ZJsnJDO6ewnkfACL7DqBwDW8gvf9SniALRMsvGsa0ZFa8tmcAfCwS9hdppqwVI45JG0cXEBkB8HWvYGcxqdgeBaFB9V0rsBgdh5zOxJA5xFnqA
+Vary: accept-encoding
+
+HTTP/1.1 200 OK
+Alt-Svc: h3=":443"; ma=2592000
+Content-Length: 662863
+Content-Type: image/png
+Date: Mon, 07 Dec 2026 00:35:50 GMT
+Modal-Function-Call-Id: fc-01M96YPFVD1KZ8HVDQPCQJK8YQ
+X-Lower-Hemy: 775
+X-Lower-Mask: 0.113
+X-Lower-Oldbelowhem: -1.000
+X-Lower-Pose: True
+X-Lower-Toprow: 819
+X-Lower-Turn: 0.00
+X-Outfit: top+lower
+X-Seed: 147838370698146
+X-Top-Hemy: 753
+X-Top-Mask: 0.136
+X-Top-Oldbelowhem: 0.161
+X-Top-Paintedhem: 654
+X-Top-Pose: True
+X-Top-Toprow: -1
+X-Top-Turn: 0.00
+

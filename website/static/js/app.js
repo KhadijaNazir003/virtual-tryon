@@ -279,15 +279,12 @@
           return `<div class="outfit-slot"><a class="os-empty" href="/catalogue?cat=${slot}"><span class="os-plus">+</span>
             <span><strong>Add a ${slot}</strong><small class="muted">Choose from the catalogue</small></span></a></div>`;
         }
-        const def = outfit.dataset['default' + cap(slot)];
-        const opts = g.sizes.map((s) => `<option ${s === def ? 'selected' : ''}>${esc(s)}</option>`).join('');
         return `<div class="outfit-slot filled">
           <div class="os-img"><img src="${esc(g.image)}" alt=""></div>
           <div class="os-body">
             <span class="os-label">${cap(slot)}</span>
             <strong>${esc(g.name)}</strong>
             <span class="muted small">${esc(g.color)} · ${esc(g.type_label)}</span>
-            ${opts ? `<label class="os-size">Size <select data-size="${slot}">${opts}</select></label>` : ''}
           </div>
           <div class="os-actions">
             <a class="link small" href="/catalogue?cat=${slot}">Change</a>

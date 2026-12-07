@@ -4,7 +4,7 @@ Fitting Room - a virtual try-on website.
 Run:   .venv\\Scripts\\python app.py      then open http://127.0.0.1:5000
 The try-on model itself lives in tryon_model.py (currently a stub).
 """
-import os
+import os, json
 import secrets
 import sqlite3
 import uuid
@@ -165,6 +165,14 @@ def init_db():
              item["hex"], item["fabric"], item["description"], item["sizes"],
              item["image"], now))
     db.commit()
+        # SKU data: caption_overrides.json is the source of truth for caption/hem; applied on every start
+    overrides = os.path.join(BASE, "caption_overrides.json")
+    if os.path.isfile(overrides):
+        with open(overrides, encoding="utf-8") as f:
+            for image, fix in json.load(f).items():
+                db.execute("UPDATE garments SET caption = COALESCE(?, caption), hem = COALESCE(?, hem) WHERE image = ?",
+                           (fix.get("caption"), fix.get("hem"), image))
+        db.commit()
     db.close()
 
 
